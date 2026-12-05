@@ -65,6 +65,7 @@ class StockQuote {
     required this.change,
     required this.changePercent,
     required this.updatedAt,
+    this.volume = 0,
   });
 
   final String ticker;
@@ -72,6 +73,9 @@ class StockQuote {
   final double change;
   final double changePercent;
   final DateTime updatedAt;
+
+  /// Traded quantity today, used only to rank symbols by liquidity.
+  final double volume;
 
   bool get isUp => change > 0;
   bool get isDown => change < 0;
@@ -82,6 +86,7 @@ class StockQuote {
         'ch': change,
         'chp': changePercent,
         'u': updatedAt.millisecondsSinceEpoch,
+        'v': volume,
       };
 
   static StockQuote? fromJson(Map<String, dynamic> json) {
@@ -94,6 +99,7 @@ class StockQuote {
       change: (json['ch'] as num?)?.toDouble() ?? 0,
       changePercent: (json['chp'] as num?)?.toDouble() ?? 0,
       updatedAt: DateTime.fromMillisecondsSinceEpoch(time),
+      volume: (json['v'] as num?)?.toDouble() ?? 0,
     );
   }
 }
@@ -113,4 +119,18 @@ class MarketStatus {
   final String message;
 
   String get label => isOpen ? 'Market open' : 'Market closed';
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'exchange': exchange,
+        'segment': segment,
+        'isOpen': isOpen,
+        'message': message,
+      };
+
+  static MarketStatus? fromJson(Map<String, dynamic> json) => MarketStatus(
+        exchange: json['exchange'] as String? ?? '',
+        segment: json['segment'] as String? ?? '',
+        isOpen: json['isOpen'] as bool? ?? false,
+        message: json['message'] as String? ?? '',
+      );
 }

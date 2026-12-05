@@ -19,6 +19,7 @@ class ScannerSettings {
     this.marketFilterEnabled = true,
     this.maxStaleDays = 4,
     this.universe = defaultUniverse,
+    this.themeMode = themeSystem,
   });
 
   final int rsiPeriod;
@@ -40,6 +41,18 @@ class ScannerSettings {
   final int maxStaleDays;
 
   final List<String> universe;
+
+  /// Appearance: follows the phone by default.
+  final String themeMode;
+
+  static const String themeSystem = 'system';
+  static const String themeLight = 'light';
+  static const String themeDark = 'dark';
+  static const List<String> themeModes = <String>[
+    themeSystem,
+    themeLight,
+    themeDark,
+  ];
 
   /// MACD is fixed at the standard 12/26/9 periods.
   static const int macdFast = 12;
@@ -97,6 +110,7 @@ class ScannerSettings {
     bool? marketFilterEnabled,
     int? maxStaleDays,
     List<String>? universe,
+    String? themeMode,
   }) {
     return ScannerSettings(
       rsiPeriod: rsiPeriod ?? this.rsiPeriod,
@@ -115,6 +129,7 @@ class ScannerSettings {
       marketFilterEnabled: marketFilterEnabled ?? this.marketFilterEnabled,
       maxStaleDays: maxStaleDays ?? this.maxStaleDays,
       universe: universe ?? this.universe,
+      themeMode: themeMode ?? this.themeMode,
     );
   }
 
@@ -211,6 +226,7 @@ class ScannerSettings {
         'marketFilterEnabled': marketFilterEnabled,
         'maxStaleDays': maxStaleDays,
         'universe': universe,
+        'themeMode': themeMode,
       };
 
   String encode() => jsonEncode(toJson());
@@ -248,6 +264,9 @@ class ScannerSettings {
             decoded['marketFilterEnabled'] as bool? ?? fallback.marketFilterEnabled,
         maxStaleDays: intOr('maxStaleDays', fallback.maxStaleDays),
         universe: universe,
+        themeMode: themeModes.contains(decoded['themeMode'])
+            ? decoded['themeMode'] as String
+            : fallback.themeMode,
       );
     } catch (_) {
       return null;

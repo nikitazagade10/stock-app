@@ -1,12 +1,17 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../models/scan_result.dart';
+import '../models/stock.dart';
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/price_chart.dart';
 import '../widgets/score_breakdown.dart';
 import '../widgets/status_view.dart';
+import '../widgets/stock_card.dart';
 
-/// Detail view pushed from a stock card: factor values, rationale and setup.
+/// Detail view pushed from a stock card: signal, levels, rationale, factors.
 class StockDetailScreen extends StatelessWidget {
   const StockDetailScreen({super.key, required this.result});
 
@@ -14,9 +19,21 @@ class StockDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppState state = context.watch<AppState>();
     final bool isBuy = result.direction == ScanDirection.buy;
     final Color tone = isBuy ? AppColors.bullish : AppColors.bearish;
+    final Color toneSoft = isBuy ? AppColors.bullishSoft : AppColors.bearishSoft;
     final TradeSetup? setup = result.setup;
+    // The streamed price wins, then the scan-time quote, then the candle close.
+    final StockQuote? live = state.liveQuoteFor(result.stock.ticker);
+    final double? close =
+        live?.lastPrice ?? result.quote?.lastPrice ?? result.metrics['close'];
+    final double? change = live?.changePercent ?? result.quote?.changePercent;
+    final DateTime? quotedAt = live?.updatedAt ?? result.quote?.updatedAt;
+    final bool hasQuote = live != null || result.quote != null;
+    final String quoteSource = live != null ? 'live' : 'quoted';
+    // Cached while the stock was scored: drawing the chart costs no API call.
+    final chartCandles = state.chartCandlesFor(result.stock.ticker);
 
     return Scaffold(
       appBar: AppBar(
@@ -45,29 +62,51 @@ class StockDetailScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
-                              formatPrice(result.quote?.lastPrice ??
-                                  result.metrics['close']),
-                              style: const TextStyle(
+                              result.stock.displaySymbol,
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              result.stock.displayName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              '₹${formatPrice(close)}',
+                              style: TextStyle(
                                 fontSize: 24,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.navy,
+                                height: 1.1,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.ink,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              result.quote == null
-                                  ? 'Last close from daily candles'
-                                  : '${formatPercent(result.quote!.changePercent)} today · '
-                                      'quoted ${formatClock(result.quote!.updatedAt)}',
+                              hasQuote
+                                  ? '${formatPercent(change)} today · '
+                                      '$quoteSource ${formatClock(quotedAt)}'
+                                  : 'Last close from daily candles',
                               style: TextStyle(
-                                fontSize: 12,
-                                color: (result.quote?.changePercent ?? 0) < 0
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: (change ?? 0) < 0
                                     ? AppColors.bearish
                                     : AppColors.bullish,
                               ),
@@ -75,43 +114,65 @@ class StockDetailScreen extends StatelessWidget {
                           ],
                         ),
                       ),
-                      StatusPill(
-                        label: result.statusLabel,
+                      const SizedBox(width: 10),
+                      ScoreRing(score: result.score, color: tone, size: 64),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 5,
+                    children: <Widget>[
+                      SignalPill(
+                        label: isBuy
+                            ? 'STRONG BUY CANDIDATE'
+                            : 'STRONG SELL CANDIDATE',
                         color: tone,
-                        background: isBuy
-                            ? AppColors.bullishSoft
-                            : AppColors.bearishSoft,
+                        background: toneSoft,
+                      ),
+                      SignalPill(
+                        label: result.isStrong ? 'SIGNAL' : 'NO SIGNAL',
+                        color: result.isStrong ? tone : AppColors.muted,
+                        background: result.isStrong
+                            ? toneSoft
+                            : AppColors.background,
+                      ),
+                      SignalPill(
+                        label: 'SCORE ${result.score}',
+                        color: AppColors.muted,
+                        background: AppColors.background,
                       ),
                     ],
                   ),
                   const SizedBox(height: 14),
-                  const Divider(),
-                  const SizedBox(height: 12),
+                  LevelPanel(setup: setup, tone: tone),
+                  const SizedBox(height: 10),
+                  IndicatorStrip(result: result, tone: tone),
+                  const SizedBox(height: 10),
+                  Text(
+                    _rationale,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.4,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Row(
                     children: <Widget>[
+                      Icon(Icons.schedule, size: 11, color: AppColors.muted),
+                      const SizedBox(width: 4),
                       Expanded(
-                        child: _Fact(
-                          label: 'Last session',
-                          value: formatDate(result.lastCandleDate),
-                        ),
-                      ),
-                      Expanded(
-                        child: _Fact(
-                          label: 'Scored at',
-                          value: formatDateTime(result.evaluatedAt),
+                        child: Text(
+                          'Candles · ${formatDate(result.lastCandleDate)} · '
+                          'scored ${formatDateTime(result.evaluatedAt)}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: AppColors.muted,
+                          ),
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Daily completed candles only. The current, still-forming session is '
-                    'excluded from the signal.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.muted.withValues(alpha: 0.9),
-                      height: 1.4,
-                    ),
                   ),
                 ],
               ),
@@ -119,9 +180,15 @@ class StockDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           SectionCard(
-            title: 'Score breakdown',
-            subtitle: 'Each factor scores only what the data supports.',
-            child: ScoreBreakdown(factors: result.factors, score: result.score),
+            title: 'Chart',
+            subtitle: 'Candles with EMA 20/50/200, volume and RSI 14, from the '
+                'daily candles cached for this symbol.',
+            child: chartCandles.isEmpty
+                ? Text(
+                    'No cached candles for this symbol yet. Run a scan to load them.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted),
+                  )
+                : PriceChart(candles: chartCandles, tone: tone),
           ),
           if (result.warnings.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
@@ -135,13 +202,13 @@ class StockDetailScreen extends StatelessWidget {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              const Icon(Icons.info_outline,
+                              Icon(Icons.info_outline,
                                   size: 14, color: AppColors.warning),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
                                   warning,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12,
                                     color: AppColors.muted,
                                     height: 1.4,
@@ -157,16 +224,24 @@ class StockDetailScreen extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           SectionCard(
+            title: 'Score breakdown',
+            subtitle: 'Each factor scores only what the data supports.',
+            child: ScoreBreakdown(factors: result.factors, score: result.score),
+          ),
+          const SizedBox(height: 12),
+          SectionCard(
             title: 'Indicative setup',
             subtitle: 'Entry, stop and target are calculated levels, not an order.',
             child: setup == null
-                ? const Text(
+                ? Text(
                     'No valid setup: the risk distance or the measured move is not usable.',
                     style: TextStyle(fontSize: 12, color: AppColors.muted),
                   )
                 : Column(
                     children: <Widget>[
-                      _SetupRow(label: 'Entry (signal close)', value: formatPrice(setup.entry)),
+                      _SetupRow(
+                          label: 'Entry (signal close)',
+                          value: formatPrice(setup.entry)),
                       _SetupRow(
                         label: 'Stop',
                         value: formatPrice(setup.stop),
@@ -194,12 +269,14 @@ class StockDetailScreen extends StatelessWidget {
             title: 'Indicator values',
             child: Column(
               children: <Widget>[
-                _SetupRow(label: 'Close', value: formatPrice(result.metrics['close'])),
+                _SetupRow(
+                    label: 'Close', value: formatPrice(result.metrics['close'])),
                 _SetupRow(label: 'RSI', value: _num(result.metrics['rsi'])),
                 _SetupRow(label: 'ADX(14)', value: _num(result.metrics['adx'])),
                 _SetupRow(
                   label: '+DI / -DI',
-                  value: '${_num(result.metrics['plusDi'])} / ${_num(result.metrics['minusDi'])}',
+                  value:
+                      '${_num(result.metrics['plusDi'])} / ${_num(result.metrics['minusDi'])}',
                 ),
                 _SetupRow(
                   label: 'Relative volume',
@@ -223,8 +300,8 @@ class StockDetailScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Card(
             color: AppColors.warningSoft,
-            child: const Padding(
-              padding: EdgeInsets.all(12),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
               child: Text(
                 'This is a technical ranking, not a probability or guarantee of profit. '
                 'The app is analysis-only: it cannot place, modify or cancel orders.',
@@ -241,41 +318,19 @@ class StockDetailScreen extends StatelessWidget {
     );
   }
 
+  String get _rationale {
+    final List<ScoreFactor> scored = result.factors
+        .where((ScoreFactor f) => f.note.trim().isNotEmpty)
+        .toList()
+      ..sort((ScoreFactor a, ScoreFactor b) => b.earned.compareTo(a.earned));
+    if (scored.isEmpty) {
+      return result.statusLabel;
+    }
+    return scored.take(2).map((ScoreFactor f) => f.note).join(' ');
+  }
+
   static String _num(double? value) =>
       value == null ? '—' : value.toStringAsFixed(1);
-}
-
-class _Fact extends StatelessWidget {
-  const _Fact({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          label.toUpperCase(),
-          style: const TextStyle(
-            fontSize: 9.5,
-            letterSpacing: 0.6,
-            color: AppColors.muted,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: AppColors.navy,
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _SetupRow extends StatelessWidget {
@@ -294,7 +349,7 @@ class _SetupRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+              style: TextStyle(fontSize: 12.5, color: AppColors.muted),
             ),
           ),
           Text(
@@ -302,7 +357,7 @@ class _SetupRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: color ?? AppColors.navy,
+              color: color ?? AppColors.ink,
             ),
           ),
         ],

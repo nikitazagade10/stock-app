@@ -45,6 +45,24 @@ class ScoreFactor {
   final bool passed;
 
   double get ratio => max == 0 ? 0 : earned / max;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'key': key,
+        'label': label,
+        'earned': earned,
+        'max': max,
+        'note': note,
+        'passed': passed,
+      };
+
+  static ScoreFactor fromJson(Map<String, dynamic> json) => ScoreFactor(
+        key: json['key'] as String? ?? '',
+        label: json['label'] as String? ?? '',
+        earned: (json['earned'] as num?)?.toInt() ?? 0,
+        max: (json['max'] as num?)?.toInt() ?? 0,
+        note: json['note'] as String? ?? '',
+        passed: json['passed'] as bool? ?? false,
+      );
 }
 
 /// Documented entry / stop / target for the setup.
@@ -71,6 +89,22 @@ class TradeSetup {
 
   /// Reward-to-risk ratio; 0 when the risk distance is unusable.
   double get rewardRisk => risk <= 0 ? 0 : reward / risk;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'entry': entry,
+        'stop': stop,
+        'target': target,
+        'atr': atr,
+        'range': range,
+      };
+
+  static TradeSetup fromJson(Map<String, dynamic> json) => TradeSetup(
+        entry: (json['entry'] as num?)?.toDouble() ?? 0,
+        stop: (json['stop'] as num?)?.toDouble() ?? 0,
+        target: (json['target'] as num?)?.toDouble() ?? 0,
+        atr: (json['atr'] as num?)?.toDouble() ?? 0,
+        range: (json['range'] as num?)?.toDouble() ?? 0,
+      );
 }
 
 /// Outcome of scanning one symbol.
@@ -145,4 +179,66 @@ class ScanResult {
         evaluatedAt: evaluatedAt,
         warnings: <String>[reason],
       );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'stock': stock.toJson(),
+        'status': status.name,
+        'direction': direction.name,
+        'score': score,
+        'factors': factors.map((ScoreFactor f) => f.toJson()).toList(),
+        'lastCandleDate': lastCandleDate?.millisecondsSinceEpoch,
+        'evaluatedAt': evaluatedAt.millisecondsSinceEpoch,
+        'quote': quote?.toJson(),
+        'setup': setup?.toJson(),
+        'warnings': warnings,
+        'metrics': metrics,
+      };
+
+  static ScanResult? fromJson(Map<String, dynamic> json) {
+    final dynamic stock = json['stock'];
+    if (stock is! Map<String, dynamic>) return null;
+    final dynamic factors = json['factors'];
+    final dynamic quote = json['quote'];
+    final dynamic setup = json['setup'];
+    final dynamic metrics = json['metrics'];
+    final int? lastCandle = (json['lastCandleDate'] as num?)?.toInt();
+    final int? evaluated = (json['evaluatedAt'] as num?)?.toInt();
+    if (evaluated == null) return null;
+    return ScanResult(
+      stock: Stock.fromJson(stock),
+      status: _statusFrom(json['status'] as String?),
+      direction: json['direction'] == ScanDirection.sell.name
+          ? ScanDirection.sell
+          : ScanDirection.buy,
+      score: (json['score'] as num?)?.toInt() ?? 0,
+      factors: factors is List
+          ? factors
+              .whereType<Map<String, dynamic>>()
+              .map(ScoreFactor.fromJson)
+              .toList()
+          : const <ScoreFactor>[],
+      lastCandleDate: lastCandle == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(lastCandle),
+      evaluatedAt: DateTime.fromMillisecondsSinceEpoch(evaluated),
+      quote: quote is Map<String, dynamic> ? StockQuote.fromJson(quote) : null,
+      setup: setup is Map<String, dynamic> ? TradeSetup.fromJson(setup) : null,
+      warnings: (json['warnings'] as List<dynamic>? ?? const <dynamic>[])
+          .whereType<String>()
+          .toList(),
+      metrics: metrics is Map
+          ? metrics.map((dynamic key, dynamic value) => MapEntry<String, double>(
+              '$key',
+              value is num ? value.toDouble() : 0,
+            ))
+          : const <String, double>{},
+    );
+  }
+
+  static ScanStatus _statusFrom(String? name) {
+    for (final ScanStatus status in ScanStatus.values) {
+      if (status.name == name) return status;
+    }
+    return ScanStatus.nearMiss;
+  }
 }

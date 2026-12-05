@@ -31,6 +31,9 @@ String formatDate(DateTime? value) =>
 String formatClock(DateTime? value) =>
     value == null ? '—' : DateFormat('HH:mm').format(value);
 
+String formatClockSeconds(DateTime? value) =>
+    value == null ? '—' : DateFormat('HH:mm:ss').format(value);
+
 /// "today", "yesterday", "3 days ago".
 String formatAge(DateTime? value) {
   if (value == null) return 'no data';

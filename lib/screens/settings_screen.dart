@@ -12,7 +12,7 @@ import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/status_view.dart';
 
-/// Tab 4: FYERS connection, scanner thresholds, universe and data tools.
+/// Tab 4: FYERS connection, scanner thresholds and data tools.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -35,7 +35,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _minScore;
   late TextEditingController _minRewardRisk;
   late TextEditingController _maxStaleDays;
-  late TextEditingController _universe;
   late TextEditingController _appId;
   late TextEditingController _secret;
   bool _obscureSecret = true;
@@ -72,7 +71,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _minScore = TextEditingController(text: '${settings.minScore}');
     _minRewardRisk = TextEditingController(text: _trim(settings.minRewardRisk));
     _maxStaleDays = TextEditingController(text: '${settings.maxStaleDays}');
-    _universe = TextEditingController(text: settings.universe.join('\n'));
     _marketFilter = settings.marketFilterEnabled;
   }
 
@@ -125,9 +123,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {}
     try {
       _maxStaleDays.dispose();
-    } catch (_) {}
-    try {
-      _universe.dispose();
     } catch (_) {}
   }
 
@@ -191,12 +186,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final int? staleDays = _int(_maxStaleDays);
     if (staleDays == null) parseErrors.add('Stale-data limit must be a whole number.');
 
-    final List<String> universe = _universe.text
-        .split(RegExp(r'[,\n]'))
-        .map((String value) => value.trim().toUpperCase())
-        .where((String value) => value.isNotEmpty)
-        .toList();
-
     if (parseErrors.isNotEmpty) {
       setState(() => _errors = parseErrors);
       return;
@@ -218,7 +207,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           minRewardRisk: minRr,
           maxStaleDays: staleDays,
           marketFilterEnabled: _marketFilter,
-          universe: universe,
         );
 
     final List<String> validationErrors = next.validate();
@@ -402,7 +390,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final AppState state = context.watch<AppState>();
-    final ScannerSettings settings = state.settings;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -430,7 +417,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: <Widget>[
                 Text(
                   state.connectionMessage ?? '—',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     color: AppColors.muted,
                     height: 1.4,
@@ -457,7 +444,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'After login it must forward the browser to '
                           '${AppConfig.authDeepLinkUri} for the app to finish the login.'
                           ' (see README → If FYERS only accepts an HTTPS redirect)',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
                     color: AppColors.muted,
                     height: 1.4,
@@ -523,7 +510,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           'Finish the login in the browser tab. The app reopens itself '
                           'through its redirect link and stores the token.',
                           style: TextStyle(
@@ -552,7 +539,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Access tokens expire daily at 06:30 IST. No order permission is '
                   'requested and no order endpoint exists in this app.',
                   style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
@@ -624,7 +611,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           : 'not configured',
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'FYERS dashboard → My API apps → your app → Secret ID. It is kept '
                   'in this phone\'s keystore, never inside the APK, and it is only '
                   'safe on a phone you control — do not ship a build that contains it.',
@@ -655,6 +642,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: const Text('Remove'),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SectionCard(
+            title: 'Appearance',
+            subtitle: 'System follows the phone. Saved with the other settings.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SegmentedButton<String>(
+                  segments: const <ButtonSegment<String>>[
+                    ButtonSegment<String>(
+                      value: ScannerSettings.themeSystem,
+                      label: Text('System'),
+                      icon: Icon(Icons.brightness_auto_outlined),
+                    ),
+                    ButtonSegment<String>(
+                      value: ScannerSettings.themeLight,
+                      label: Text('Light'),
+                      icon: Icon(Icons.light_mode_outlined),
+                    ),
+                    ButtonSegment<String>(
+                      value: ScannerSettings.themeDark,
+                      label: Text('Dark'),
+                      icon: Icon(Icons.dark_mode_outlined),
+                    ),
+                  ],
+                  selected: <String>{state.settings.themeMode},
+                  onSelectionChanged: (Set<String> selection) {
+                    context.read<AppState>().setThemeMode(selection.first);
+                  },
                 ),
               ],
             ),
@@ -704,11 +724,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   activeThumbColor: AppColors.accent,
                   value: _marketFilter,
                   onChanged: (bool value) => setState(() => _marketFilter = value),
-                  title: const Text(
+                  title: Text(
                     'Market (Nifty 50) trend filter',
-                    style: TextStyle(fontSize: 13, color: AppColors.navy),
+                    style: TextStyle(fontSize: 13, color: AppColors.ink),
                   ),
-                  subtitle: const Text(
+                  subtitle: Text(
                     'Buys need a bullish Nifty; sells need a bearish Nifty.',
                     style: TextStyle(fontSize: 11, color: AppColors.muted),
                   ),
@@ -725,7 +745,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        const Text(
+                        Text(
                           'Please fix these values',
                           style: TextStyle(
                             fontSize: 12,
@@ -738,7 +758,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               padding: const EdgeInsets.only(top: 2),
                               child: Text(
                                 '• $error',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11.5,
                                   color: AppColors.bearish,
                                   height: 1.35,
@@ -774,32 +794,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: const Text('Restore defaults'),
                     ),
                   ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SectionCard(
-            title: 'Scan universe',
-            subtitle:
-                '${settings.universe.length} NSE symbols · ${settings.requiredCandles} daily candles needed per symbol.',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                TextField(
-                  controller: _universe,
-                  minLines: 5,
-                  maxLines: 10,
-                  style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                  decoration: const InputDecoration(
-                    hintText: 'NSE:RELIANCE-EQ\nNSE:TCS-EQ',
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'One FYERS symbol per line (or comma separated). NSE cash symbols end '
-                  'in -EQ. Long lists make scans slower and use more requests.',
-                  style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
                 ),
               ],
             ),
@@ -849,7 +843,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 10),
                   Text(
                     state.lastError!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
                       color: AppColors.bearish,
                       height: 1.4,
@@ -860,7 +854,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          const Card(
+          Card(
             color: AppColors.warningSoft,
             child: Padding(
               padding: EdgeInsets.all(12),
@@ -909,7 +903,7 @@ class _NumberField extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.navy),
+              style: TextStyle(fontSize: 12.5, color: AppColors.ink),
             ),
           ),
           SizedBox(
@@ -959,7 +953,7 @@ class _CopyLine extends StatelessWidget {
             width: 92,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+              style: TextStyle(fontSize: 11.5, color: AppColors.muted),
             ),
           ),
           Expanded(
@@ -980,7 +974,7 @@ class _CopyLine extends StatelessWidget {
               padding: EdgeInsets.zero,
               tooltip: 'Copy',
               onPressed: onCopy,
-              icon: const Icon(Icons.copy, size: 15, color: AppColors.muted),
+              icon: Icon(Icons.copy, size: 15, color: AppColors.muted),
             ),
           ),
         ],
@@ -1006,7 +1000,7 @@ class _InfoLine extends StatelessWidget {
             width: 92,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+              style: TextStyle(fontSize: 11.5, color: AppColors.muted),
             ),
           ),
           Expanded(

@@ -1,14 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../models/scan_result.dart';
-import '../models/scanner_settings.dart';
+import '../models/market_index.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/status_view.dart';
+import '../widgets/stock_card.dart' show SignalPill;
+import 'sector_stocks_screen.dart';
 
-/// Tab 1: market status, Nifty trend, candidate counts and refresh.
+/// Tab 1: live market indices, data connection and refresh. Scan results live
+/// in Buy & Sell; the latest-scan row is a compact counts card on the
+/// Dashboard.
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
 
@@ -16,7 +19,6 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppState state = context.watch<AppState>();
     final bool scanning = state.isScanning;
-    final ScannerSettings settings = state.settings;
 
     return Scaffold(
       appBar: AppBar(
@@ -29,12 +31,11 @@ class DashboardScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () => context.read<AppState>().refreshScan(),
-        child: ListView(
+      body: ListView(
           padding: const EdgeInsets.only(bottom: 28),
           children: <Widget>[
-            _SummaryHeader(state: state),
+            _MarketIndicesCard(state: state),
+            _SectorCard(state: state),
             if (scanning)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -49,14 +50,13 @@ class DashboardScreen extends StatelessWidget {
                     const SizedBox(height: 8),
                     Text(
                       state.scanStage ?? 'Scanning…',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         color: AppColors.muted,
                       ),
                     ),
-                  ],
+                  ]),
                 ),
-              ),
             if (state.lastError != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -67,13 +67,13 @@ class DashboardScreen extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        const Icon(Icons.report_gmailerrorred,
+                        Icon(Icons.report_gmailerrorred,
                             color: AppColors.bearish, size: 18),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             state.lastError!,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               color: AppColors.bearish,
                               height: 1.35,
@@ -102,7 +102,7 @@ class DashboardScreen extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       state.connectionMessage ?? 'Not initialised.',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         color: AppColors.muted,
                         height: 1.4,
@@ -125,15 +125,24 @@ class DashboardScreen extends StatelessWidget {
                             value: state.lastScan?.quotesAgeLabel ?? 'Not fetched',
                           ),
                         ),
-                      ],
-                    ),
+                      ]),
+                    if (state.isIndexStreamLive) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Live prices streaming for ${state.liveSymbolCount} symbols',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.bullish,
+                        ),
+                      ),
+                    ],
                     if (state.lastScan != null &&
                         state.lastScan!.benchmarkLastSession != null) ...<Widget>[
                       const SizedBox(height: 10),
                       Text(
                         'Benchmark session: ${formatDate(state.lastScan!.benchmarkLastSession)} · '
                         'Daily candles only',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
                           color: AppColors.muted,
                         ),
@@ -167,339 +176,282 @@ class DashboardScreen extends StatelessWidget {
                 icon: Icons.query_stats,
                 title: 'No scan yet',
                 message: state.isConnected
-                    ? 'Tap Refresh Scan to fetch daily candles from FYERS and score '
-                        'the configured universe. Results appear in Buy & Sell List.'
-                    : 'Connect to FYERS in Settings, then tap Refresh Scan.',
+                    ? 'Add symbols to the Watch List: it is scored automatically and '
+                        'the results appear in Buy & Sell List.'
+                    : 'Connect to FYERS in Settings, then add symbols to the Watch List.',
                 action: OutlinedButton(
                   onPressed: () => context.read<AppState>().refreshScan(),
                   child: const Text('Try a scan'),
                 ),
               ),
-            if (state.lastScan != null) ...<Widget>[
+            if (state.lastScan != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: SectionCard(
-                  title: 'Latest scan',
-                  subtitle:
-                      '${state.lastScan!.results.length} symbols evaluated · '
-                      '${state.lastScan!.errors.length} skipped',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _Row(
-                        label: 'Strong buy candidates',
-                        value: '${state.buyCandidates.length}',
-                        color: AppColors.bullish,
-                      ),
-                      const SizedBox(height: 8),
-                      _Row(
-                        label: 'Strong sell / exit-watch',
-                        value: '${state.sellCandidates.length}',
-                        color: AppColors.bearish,
-                      ),
-                      const SizedBox(height: 8),
-                      _Row(
-                        label: 'Below threshold (watch)',
-                        value: '${state.nearMisses.length}',
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Card(
+                  color: AppColors.warningSoft,
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text(
+                      'Scores are a transparent technical ranking of how well a stock '
+                      'matches the configured rules. They are not a probability of profit, '
+                      'and this app cannot place orders.',
+                      style: TextStyle(
+                        fontSize: 11.5,
                         color: AppColors.warning,
-                      ),
-                      if (state.lastScan!.errors.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Skipped symbols',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.navy,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        ...state.lastScan!.errors.entries.take(5).map(
-                              (MapEntry<String, String> entry) => Text(
-                                '${entry.key}: ${entry.value}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.muted,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (state.nearMisses.isNotEmpty) ...<Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: SectionCard(
-                    title: 'Near-threshold stocks',
-                    subtitle:
-                        '${state.nearMisses.length} scored below ${settings.minScore} — tap for details.',
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: state.nearMisses.length > 20
-                          ? 20
-                          : state.nearMisses.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 6),
-                      itemBuilder: (BuildContext context, int index) {
-                        final ScanResult result = state.nearMisses[index];
-                        return _NearMissRow(result: result);
-                      },
-                    ),
-                  ),
-                ),
-              ]
-              else ...<Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: Card(
-                    color: AppColors.warningSoft,
-                    child: const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Text(
-                        'Scores are a transparent technical ranking of how well a stock '
-                        'matches the configured rules. They are not a probability of profit, '
-                        'and this app cannot place orders.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: AppColors.warning,
-                          height: 1.4,
-                        ),
+                        height: 1.4,
                       ),
                     ),
                   ),
                 ),
-              ],
-            ],
+              ),
           ],
         ),
-      ),
     );
   }
 }
 
-class _NearMissRow extends StatelessWidget {
-  const _NearMissRow({required this.result});
-
-  final ScanResult result;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${result.stock.displaySymbol} · score ${result.score} · '
-              '${result.direction == ScanDirection.buy ? "buy" : "sell"} setup',
-            ),
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                result.stock.displaySymbol,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.navy,
-                ),
-              ),
-            ),
-            Text(
-              '${result.score}',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: result.score >= 50
-                    ? AppColors.warning
-                    : AppColors.muted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SummaryHeader extends StatelessWidget {
-  const _SummaryHeader({required this.state});
+/// Live Nifty 50, Bank Nifty and Sensex values.
+class _MarketIndicesCard extends StatelessWidget {
+  const _MarketIndicesCard({required this.state});
 
   final AppState state;
 
   @override
   Widget build(BuildContext context) {
-    final int buys = state.buyCandidates.length;
-    final int sells = state.sellCandidates.length;
-    final String marketStatus = state.lastScan?.marketStatus?.label ??
-        (state.isConnected ? 'Status unavailable' : 'Not connected');
-    final String trend = state.lastScan?.marketTrendLabel ?? 'No benchmark data yet';
+    final bool open = state.isMarketOpenNow;
+    final DateTime? updatedAt = state.indicesFetchedAt;
+    final String subtitle;
+    if (state.isIndexStreamLive && updatedAt != null) {
+      subtitle = 'Live stream · ${formatClockSeconds(updatedAt)}';
+    } else if (updatedAt != null) {
+      subtitle = 'Updated ${formatClock(updatedAt)}'
+          '${open ? ' · polling' : ' · last close'}';
+    } else if (state.isConnected) {
+      subtitle = state.indicesError == null
+          ? 'Loading the latest index values…'
+          : 'Index values unavailable · retrying';
+    } else {
+      subtitle = 'Connect to FYERS in Settings to load index values.';
+    }
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: <Color>[AppColors.navy, AppColors.navyDeep],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: SectionCard(
+        title: 'Market indices',
+        subtitle: subtitle,
+        trailing: StatusPill(
+          label: state.isIndexStreamLive ? 'LIVE' : (open ? 'POLLING' : 'CLOSED'),
+          color: state.isIndexStreamLive
+              ? AppColors.bullish
+              : (open ? AppColors.warning : AppColors.muted),
+          background: state.isIndexStreamLive
+              ? AppColors.bullishSoft
+              : (open ? AppColors.warningSoft : AppColors.background),
+          icon: state.isIndexStreamLive ? Icons.sensors : Icons.sensors_off,
         ),
-        borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(24),
-          bottomRight: Radius.circular(24),
+        child: Column(
+          children: <Widget>[
+            for (int i = 0; i < state.marketIndices.length; i++) ...<Widget>[
+              if (i > 0) const Divider(height: 22),
+              _IndexRow(index: state.marketIndices[i]),
+            ],
+          ],
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              StatusPill(
-                label: marketStatus,
-                color: marketStatus == 'Market open'
-                    ? AppColors.bullish
-                    : Colors.white,
-                background: marketStatus == 'Market open'
-                    ? AppColors.bullishSoft
-                    : Colors.white.withValues(alpha: 0.12),
-                icon: Icons.storefront_outlined,
-              ),
-              const SizedBox(width: 8),
-              StatusPill(
-                label: 'Analysis only',
-                color: Colors.white,
-                background: Colors.white.withValues(alpha: 0.12),
-                icon: Icons.shield_outlined,
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'Nifty 50 trend filter',
-            style: TextStyle(
-              fontSize: 11.5,
-              letterSpacing: 0.4,
-              color: Colors.white70,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            trend,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: _CountTile(
-                  label: 'Strong buy',
-                  value: buys,
-                  color: AppColors.bullishSoft,
-                  textColor: AppColors.bullish,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _CountTile(
-                  label: 'Strong sell',
-                  value: sells,
-                  color: AppColors.bearishSoft,
-                  textColor: AppColors.bearish,
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
 }
 
-class _CountTile extends StatelessWidget {
-  const _CountTile({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.textColor,
-  });
+/// Sectoral indices with today's move and a bullish/bearish tag.
+class _SectorCard extends StatelessWidget {
+  const _SectorCard({required this.state});
 
-  final String label;
-  final int value;
-  final Color color;
-  final Color textColor;
+  final AppState state;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: textColor.withValues(alpha: 0.85),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '$value',
-            style: TextStyle(
-              fontSize: 26,
-              height: 1.0,
-              fontWeight: FontWeight.w800,
-              color: textColor,
-            ),
-          ),
-        ],
+    final List<MarketIndex> sectors = List<MarketIndex>.of(state.sectorIndices)
+      ..sort((MarketIndex a, MarketIndex b) =>
+          (b.changePercent ?? 0).compareTo(a.changePercent ?? 0));
+    final int up = sectors
+        .where((MarketIndex sector) => (sector.changePercent ?? 0) > 0)
+        .length;
+    final int down = sectors
+        .where((MarketIndex sector) => (sector.changePercent ?? 0) < 0)
+        .length;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: SectionCard(
+        title: 'Sector performance',
+        subtitle: 'Ranked by today\'s move',
+        trailing: StatusPill(
+          label: '$up up · $down down',
+          color: up >= down ? AppColors.bullish : AppColors.bearish,
+          background: up >= down ? AppColors.bullishSoft : AppColors.bearishSoft,
+        ),
+        child: Column(
+          children: <Widget>[
+            for (int i = 0; i < sectors.length; i++) ...<Widget>[
+              if (i > 0) const Divider(height: 18),
+              _SectorRow(
+                sector: sectors[i],
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SectorStocksScreen(sector: sectors[i]),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value, required this.color});
+class _SectorRow extends StatelessWidget {
+  const _SectorRow({required this.sector, required this.onTap});
 
-  final String label;
-  final String value;
-  final Color color;
+  final MarketIndex sector;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final double? percent = sector.changePercent;
+    final Color tone = percent == null
+        ? AppColors.muted
+        : percent > 0
+            ? AppColors.bullish
+            : percent < 0
+                ? AppColors.bearish
+                : AppColors.muted;
+    final Color soft = percent == null
+        ? AppColors.background
+        : percent > 0
+            ? AppColors.bullishSoft
+            : percent < 0
+                ? AppColors.bearishSoft
+                : AppColors.background;
+    final String label = percent == null
+        ? 'NO DATA'
+        : percent > 0
+            ? 'BULLISH'
+            : percent < 0
+                ? 'BEARISH'
+                : 'FLAT';
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                sector.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+            Text(
+              formatPercent(percent),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: tone,
+              ),
+            ),
+            const SizedBox(width: 8),
+            SignalPill(label: label, color: tone, background: soft),
+            Icon(Icons.chevron_right, size: 16, color: AppColors.muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IndexRow extends StatelessWidget {
+  const _IndexRow({required this.index});
+
+  final MarketIndex index;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color tone;
+    if (!index.hasQuote) {
+      tone = AppColors.muted;
+    } else if (index.isUp) {
+      tone = AppColors.bullish;
+    } else if (index.isDown) {
+      tone = AppColors.bearish;
+    } else {
+      tone = AppColors.muted;
+    }
+
     return Row(
       children: <Widget>[
         Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
-          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                index.name,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${index.exchange} index',
+                style: TextStyle(fontSize: 10.5, color: AppColors.muted),
+              ),
+            ]),
         ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: <Widget>[
+            Text(
+              formatPrice(index.lastPrice),
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.1,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (index.isUp || index.isDown)
+                  Icon(
+                    index.isUp ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+                    size: 16,
+                    color: tone,
+                  ),
+                Text(
+                  index.hasQuote
+                      ? '${formatSigned(index.change)} '
+                          '(${formatPercent(index.changePercent)})'
+                      : '—',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: tone,
+                  ),
+                ),
+              ]),
+          ],
         ),
       ],
     );
@@ -519,7 +471,7 @@ class _Metric extends StatelessWidget {
       children: <Widget>[
         Text(
           label.toUpperCase(),
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 9.5,
             letterSpacing: 0.6,
             color: AppColors.muted,
@@ -528,10 +480,10 @@ class _Metric extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           value,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: AppColors.navy,
+            color: AppColors.ink,
           ),
         ),
       ],

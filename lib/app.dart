@@ -22,11 +22,20 @@ class SwingScannerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider<AppState>.value(
       value: state,
-      child: MaterialApp(
-        title: 'Swing Scanner',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        home: const _LoginNoticeListener(child: RootShell()),
+      child: Consumer<AppState>(
+        builder: (BuildContext context, AppState state, Widget? _) => MaterialApp(
+          title: 'Swing Scanner',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: state.themeMode,
+          // Point the AppColors palette at the brightness actually on screen.
+          builder: (BuildContext context, Widget? child) {
+            AppColors.useDark(Theme.of(context).brightness == Brightness.dark);
+            return child ?? const SizedBox.shrink();
+          },
+          home: const _LoginNoticeListener(child: RootShell()),
+        ),
       ),
     );
   }

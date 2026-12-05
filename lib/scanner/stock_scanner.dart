@@ -105,15 +105,14 @@ class StockScanner {
     );
     final ScoreEvaluation chosen = buy.score >= sell.score ? buy : sell;
 
-    final List<String> warnings = <String>[];
-    final bool qualifies =
-        chosen.score >= settings.minScore && chosen.passesGates;
+    // The score decides the label: a stock at or above minScore is a candidate
+    // for its side. Failed conditions stay in `warnings` so the reasons remain
+    // visible on the detail card instead of hiding the stock entirely.
+    final bool qualifies = chosen.score >= settings.minScore;
+    final List<String> warnings = <String>[...chosen.failedGates];
     if (!qualifies) {
-      warnings.addAll(chosen.failedGates);
-      if (chosen.score < settings.minScore) {
-        warnings.add(
-            'Score ${chosen.score} is below the ${settings.minScore} minimum.');
-      }
+      warnings.add(
+          'Score ${chosen.score} is below the ${settings.minScore} minimum.');
     }
 
     return ScanResult(

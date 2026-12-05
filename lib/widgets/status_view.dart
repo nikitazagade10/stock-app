@@ -45,7 +45,7 @@ class StatusView extends StatelessWidget {
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w600,
-                  color: AppColors.navy,
+                  color: AppColors.ink,
                 ),
           ),
           if (message != null) ...<Widget>[
@@ -76,35 +76,36 @@ class StatusPill extends StatelessWidget {
   const StatusPill({
     super.key,
     required this.label,
-    this.color = AppColors.navy,
+    this.color,
     this.background,
     this.icon,
   });
 
   final String label;
-  final Color color;
+  final Color? color;
   final Color? background;
   final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
+    final Color resolved = color ?? AppColors.ink;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: background ?? color.withValues(alpha: 0.12),
+        color: background ?? resolved.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (icon != null) ...<Widget>[
-            Icon(icon, size: 13, color: color),
+            Icon(icon, size: 13, color: resolved),
             const SizedBox(width: 4),
           ],
           Text(
             label,
             style: TextStyle(
-              color: color,
+              color: resolved,
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
             ),
@@ -156,7 +157,7 @@ class SectionCard extends StatelessWidget {
                                 .titleSmall
                                 ?.copyWith(
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.navy,
+                                  color: AppColors.ink,
                                 ),
                           ),
                         if (subtitle != null) ...<Widget>[

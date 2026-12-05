@@ -236,7 +236,7 @@ void main() {
       }
     });
 
-    test('a failing market filter blocks a strong-buy label', () {
+    test('a failing market filter is reported as a warning', () {
       final ({List<double> closes, List<double> volumes}) series =
           breakoutSeries();
       final ScanResult result = const StockScanner().scan(
@@ -247,7 +247,11 @@ void main() {
         settings: settings,
         now: _scanTime,
       );
-      expect(result.status, ScanStatus.nearMiss);
+      // The score decides the label; a failed filter is a visible warning.
+      expect(result.status,
+          result.score >= settings.minScore
+              ? ScanStatus.candidate
+              : ScanStatus.nearMiss);
       expect(result.warnings.join(' '), contains('Nifty 50 trend filter'));
     });
 

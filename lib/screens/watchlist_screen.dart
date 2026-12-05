@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +9,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/status_view.dart';
+import '../widgets/stock_card.dart';
 import 'stock_detail_screen.dart';
 
 /// Tab 3: manually maintained, device-local watchlist.
@@ -19,23 +22,64 @@ class WatchlistScreen extends StatefulWidget {
 
 class _WatchlistScreenState extends State<WatchlistScreen> {
   final TextEditingController _controller = TextEditingController();
-  bool _adding = false;
+
+  Timer? _debounce;
+  List<Stock> _suggestions = <Stock>[];
+  bool _searching = false;
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Debounced search against the FYERS symbol master.
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    final String query = value.trim();
+    if (query.length < 2) {
+      if (_suggestions.isNotEmpty) {
+        setState(() => _suggestions = <Stock>[]);
+      }
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 350), () => _search(query));
+  }
+
+  Future<void> _search(String query) async {
+    final AppState state = context.read<AppState>();
+    setState(() => _searching = true);
+    final List<Stock> found = await state.searchSymbols(query);
+    if (!mounted) return;
+    setState(() {
+      _suggestions = found;
+      _searching = false;
+    });
+  }
+
+  Future<void> _addSuggestion(Stock stock) async {
+    final AppState state = context.read<AppState>();
+    final String? error = await state.addToWatchlist(stock.ticker);
+    if (!mounted) return;
+    setState(() => _suggestions = <Stock>[]);
+    _controller.clear();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(error ??
+            '${stock.displaySymbol} added to the watchlist.'),
+      ),
+    );
   }
 
   Future<void> _add() async {
     final String raw = _controller.text.trim();
     if (raw.isEmpty) return;
-    setState(() => _adding = true);
     final String? error = await context.read<AppState>().addToWatchlist(raw);
     if (!mounted) return;
-    setState(() => _adding = false);
     if (error == null) {
       _controller.clear();
+      setState(() => _suggestions = <Stock>[]);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${raw.toUpperCase()} added to the watchlist.')),
       );
@@ -76,37 +120,80 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    textCapitalization: TextCapitalization.characters,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _add(),
-                    decoration: const InputDecoration(
-                      hintText: 'Add symbol, e.g. RELIANCE',
-                      prefixIcon: Icon(Icons.search, size: 18),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _adding ? null : _add,
-                  child: _adding
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Add'),
-                ),
-              ],
+            child: TextField(
+              controller: _controller,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.done,
+              onChanged: _onQueryChanged,
+              onSubmitted: (_) => _add(),
+              decoration: const InputDecoration(
+                hintText: 'Search symbol or company, e.g. TATA',
+                prefixIcon: Icon(Icons.search, size: 18),
+              ),
             ),
           ),
+          if (_searching)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (_suggestions.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              constraints: const BoxConstraints(maxHeight: 224),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.divider),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: _suggestions
+                      .take(10)
+                    .map(
+                      (Stock stock) => InkWell(
+                        onTap: () => _addSuggestion(stock),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 9),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      stock.displaySymbol,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.ink,
+                                      ),
+                                    ),
+                                    if (stock.name.isNotEmpty)
+                                      Text(
+                                        stock.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.muted,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.add_circle_outline,
+                                  size: 18, color: AppColors.muted),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                      .toList(),
+                ),
+              ),
+            ),
           Expanded(
             child: state.watchlist.isEmpty
                 ? const StatusView(
@@ -125,6 +212,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                       return _WatchRow(
                         stock: stock,
                         result: result,
+                        live: state.liveQuoteFor(stock.ticker),
                         onRemove: () =>
                             context.read<AppState>().removeFromWatchlist(stock.ticker),
                         onOpen: result == null
@@ -153,25 +241,37 @@ class _WatchRow extends StatelessWidget {
   const _WatchRow({
     required this.stock,
     required this.result,
+    this.live,
     required this.onRemove,
     required this.onOpen,
   });
 
   final Stock stock;
   final ScanResult? result;
+
+  /// Streamed quote from the data socket; wins over the scan-time quote.
+  final StockQuote? live;
   final VoidCallback onRemove;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final Color scoreColor = result == null
+    final ScanResult? scored = result;
+    final bool isBuy = (scored?.direction ?? ScanDirection.buy) == ScanDirection.buy;
+    final Color tone = scored == null
         ? AppColors.muted
-        : result!.isStrong
-            ? (result!.direction == ScanDirection.buy
-                ? AppColors.bullish
-                : AppColors.bearish)
+        : scored.isStrong
+            ? (isBuy ? AppColors.bullish : AppColors.bearish)
             : AppColors.warning;
-    final double? change = result?.quote?.changePercent;
+    final Color toneSoft = scored == null || !scored.isStrong
+        ? AppColors.background
+        : (isBuy ? AppColors.bullishSoft : AppColors.bearishSoft);
+    final double? change = live?.changePercent ?? scored?.quote?.changePercent;
+    final double? price =
+        live?.lastPrice ?? scored?.quote?.lastPrice ?? scored?.metrics['close'];
+    final String name = scored?.stock.displayName.isNotEmpty == true
+        ? scored!.stock.displayName
+        : stock.displayName;
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -179,77 +279,95 @@ class _WatchRow extends StatelessWidget {
         onTap: onOpen,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      stock.displaySymbol,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.navy,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      result?.stock.displayName.isNotEmpty == true
-                          ? result!.stock.displayName
-                          : stock.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(
-                    formatPrice(result?.quote?.lastPrice ?? result?.metrics['close']),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.navy,
+                  ScoreRing(score: scored?.score, color: tone, size: 46),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          stock.displaySymbol,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.2,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  Text(
-                    result?.quote == null ? 'no quote' : formatPercent(change),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: (change ?? 0) < 0
-                          ? AppColors.bearish
-                          : AppColors.bullish,
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      Text(
+                        price == null ? '—' : '₹${formatPrice(price)}',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        change == null ? 'no quote' : formatPercent(change),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: change == null
+                              ? AppColors.muted
+                              : change < 0
+                                  ? AppColors.bearish
+                                  : AppColors.bullish,
+                        ),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    tooltip: 'Remove',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onRemove,
+                    icon: Icon(Icons.close, size: 17, color: AppColors.muted),
                   ),
                 ],
               ),
-              const SizedBox(width: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: scoreColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  result == null ? '—' : '${result!.score}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: scoreColor,
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 5,
+                children: <Widget>[
+                  SignalPill(
+                    label: scored == null
+                        ? 'WATCHLIST'
+                        : '${scored.direction.shortLabel} · WATCHLIST',
+                    color: tone,
+                    background: toneSoft,
                   ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Remove',
-                onPressed: onRemove,
-                icon: const Icon(Icons.close, size: 18, color: AppColors.muted),
+                  if (scored != null)
+                    SignalPill(
+                      label: scored.isStrong ? 'SIGNAL' : 'WATCH',
+                      color: AppColors.muted,
+                      background: AppColors.background,
+                    ),
+                ],
               ),
             ],
           ),

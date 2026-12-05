@@ -28,9 +28,13 @@ class LocalStorageService {
   static const String _settingsKey = 'scanner_settings';
   static const String _watchlistKey = 'watchlist';
   static const String _candlesPrefix = 'candles:';
+  static const String _chartPrefix = 'chart:';
   static const String _quotesKey = 'quotes_cache';
-  static const String _symbolMasterKey = 'symbol_master';
+  // Bumped from 'symbol_master': the old parser cached company names as keys.
+  static const String _symbolMasterKey = 'symbol_master_v2';
   static const String _marketStatusKey = 'market_status';
+  static const String _lastScanKey = 'last_scan';
+  static const String _scanDayKey = 'last_scan_day';
   static const String _pendingAuthStateKey = 'fyers_pending_auth_state';
 
   static Future<LocalStorageService> create() async =>
@@ -95,6 +99,61 @@ class LocalStorageService {
           'candles': candles.map((Candle c) => c.toJson()).toList(),
         }),
       );
+
+  /// How many daily candles the detail chart keeps per symbol.
+  static const int chartCandles = 260;
+
+  /// Compact candle tail for the detail chart, kept after a symbol is scored so
+  /// the chart never needs another API call.
+  Future<void> saveChartSeries(String ticker, List<Candle> candles) {
+    final List<Candle> tail = candles.length <= chartCandles
+        ? candles
+        : candles.sublist(candles.length - chartCandles);
+    return _prefs.setString(
+      '$_chartPrefix$ticker',
+      jsonEncode(<String, dynamic>{
+        'savedAt': DateTime.now().millisecondsSinceEpoch,
+        'candles': tail
+            .map((Candle c) => <num>[
+                  c.timestamp.millisecondsSinceEpoch,
+                  c.open,
+                  c.high,
+                  c.low,
+                  c.close,
+                  c.volume,
+                ])
+            .toList(),
+      }),
+    );
+  }
+
+  List<Candle>? loadChartSeries(String ticker) {
+    final String? raw = _prefs.getString('$_chartPrefix$ticker');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final dynamic rows = decoded['candles'];
+      if (rows is! List) return null;
+      final List<Candle> candles = <Candle>[];
+      for (final dynamic row in rows) {
+        if (row is! List || row.length < 6) continue;
+        final int? time = (row[0] as num?)?.toInt();
+        if (time == null) continue;
+        candles.add(Candle(
+          timestamp: DateTime.fromMillisecondsSinceEpoch(time),
+          open: (row[1] as num?)?.toDouble() ?? 0,
+          high: (row[2] as num?)?.toDouble() ?? 0,
+          low: (row[3] as num?)?.toDouble() ?? 0,
+          close: (row[4] as num?)?.toDouble() ?? 0,
+          volume: (row[5] as num?)?.toDouble() ?? 0,
+        ));
+      }
+      return candles.isEmpty ? null : candles;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> saveQuotes(Map<String, StockQuote> quotes) => _prefs.setString(
         _quotesKey,
@@ -181,6 +240,26 @@ class LocalStorageService {
     }
   }
 
+  /// The most recent completed scan, so the result lists survive a restart.
+  Future<void> saveLastScanJson(String raw) =>
+      _prefs.setString(_lastScanKey, raw);
+
+  String? loadLastScanJson() {
+    final String? value = _prefs.getString(_lastScanKey);
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  Future<void> clearLastScan() => _prefs.remove(_lastScanKey);
+
+  /// The calendar day (yyyy-MM-dd) of the last automatic scan, so the app runs
+  /// it at most once per day.
+  Future<void> saveScanDay(String day) => _prefs.setString(_scanDayKey, day);
+
+  String? loadScanDay() {
+    final String? value = _prefs.getString(_scanDayKey);
+    return value == null || value.isEmpty ? null : value;
+  }
+
   Future<void> savePendingAuthState(String state) =>
       _prefs.setString(_pendingAuthStateKey, state);
 
@@ -195,7 +274,11 @@ class LocalStorageService {
   Future<void> clearCaches() async {
     final List<String> keys = _prefs
         .getKeys()
-        .where((String key) => key.startsWith(_candlesPrefix) || key == _quotesKey)
+        .where((String key) =>
+            key.startsWith(_candlesPrefix) ||
+            key.startsWith(_chartPrefix) ||
+            key == _quotesKey ||
+            key == _lastScanKey)
         .toList();
     for (final String key in keys) {
       await _prefs.remove(key);

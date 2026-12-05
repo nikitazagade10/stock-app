@@ -32,7 +32,7 @@ class ScoreBreakdown extends StatelessWidget {
                   '$score',
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.w700,
-                        color: AppColors.navy,
+                        color: AppColors.ink,
                       ),
                 ),
                 const SizedBox(width: 4),
@@ -70,16 +70,16 @@ class ScoreBreakdown extends StatelessWidget {
                       Expanded(
                         child: Text(
                           factor.label,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: AppColors.navy,
+                            color: AppColors.ink,
                           ),
                         ),
                       ),
                       Text(
                         '${factor.earned}/${factor.max}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
                           color: AppColors.muted,
@@ -104,7 +104,7 @@ class ScoreBreakdown extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(
                     factor.note,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
                       color: AppColors.muted,
                       height: 1.35,

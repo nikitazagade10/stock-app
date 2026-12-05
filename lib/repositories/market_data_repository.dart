@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import '../config/app_config.dart';
 import '../models/candle.dart';
+import '../models/market_index.dart';
 import '../models/scan_result.dart';
 import '../models/scanner_settings.dart';
 import '../models/stock.dart';
@@ -73,6 +76,63 @@ class ScanRun {
     return null;
   }
 
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'results': results.map((ScanResult r) => r.toJson()).toList(),
+        'errors': errors,
+        'startedAt': startedAt.millisecondsSinceEpoch,
+        'finishedAt': finishedAt.millisecondsSinceEpoch,
+        'marketTrendLabel': marketTrendLabel,
+        'benchmarkLastSession': benchmarkLastSession?.millisecondsSinceEpoch,
+        'quotesFetchedAt': quotesFetchedAt?.millisecondsSinceEpoch,
+        'marketStatus': marketStatus?.toJson(),
+      };
+
+  String encode() => jsonEncode(toJson());
+
+  /// Rebuilds a stored run; returns null when the payload is unusable.
+  static ScanRun? decode(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final int? started = (decoded['startedAt'] as num?)?.toInt();
+      final int? finished = (decoded['finishedAt'] as num?)?.toInt();
+      if (started == null || finished == null) return null;
+      final dynamic results = decoded['results'];
+      final dynamic errors = decoded['errors'];
+      final dynamic status = decoded['marketStatus'];
+      final int? benchmark =
+          (decoded['benchmarkLastSession'] as num?)?.toInt();
+      final int? quotes = (decoded['quotesFetchedAt'] as num?)?.toInt();
+      return ScanRun(
+        results: results is List
+            ? results
+                .whereType<Map<String, dynamic>>()
+                .map(ScanResult.fromJson)
+                .whereType<ScanResult>()
+                .toList()
+            : <ScanResult>[],
+        errors: errors is Map
+            ? errors.map((dynamic key, dynamic value) =>
+                MapEntry<String, String>('$key', '$value'))
+            : <String, String>{},
+        startedAt: DateTime.fromMillisecondsSinceEpoch(started),
+        finishedAt: DateTime.fromMillisecondsSinceEpoch(finished),
+        marketTrendLabel: decoded['marketTrendLabel'] as String? ?? '',
+        benchmarkLastSession: benchmark == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(benchmark),
+        quotesFetchedAt: quotes == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(quotes),
+        marketStatus:
+            status is Map<String, dynamic> ? MarketStatus.fromJson(status) : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Compact "x minutes ago" description of the data freshness.
   String get quotesAgeLabel {
     final DateTime? at = quotesFetchedAt;
@@ -105,9 +165,25 @@ class MarketDataRepository {
   static const Duration _cacheTtl = Duration(hours: 6);
 
   /// Candles for [stock], from cache when fresh, otherwise from FYERS.
+  ///
+  /// Every series also refreshes a compact chart copy, so the detail chart can
+  /// be drawn later for an already-scored stock without another API call.
   Future<({List<Candle> candles, bool fromCache, DateTime? fetchedAt})> candlesFor(
     Stock stock, {
     bool forceRefresh = false,
+  }) async {
+    final ({List<Candle> candles, bool fromCache, DateTime? fetchedAt}) data =
+        await _loadCandles(stock, forceRefresh: forceRefresh);
+    if (data.candles.isNotEmpty) {
+      await _storage.saveChartSeries(stock.ticker, data.candles);
+    }
+    return data;
+  }
+
+  Future<({List<Candle> candles, bool fromCache, DateTime? fetchedAt})>
+      _loadCandles(
+    Stock stock, {
+    required bool forceRefresh,
   }) async {
     final CachedCandles? cached = _storage.loadCandles(stock.ticker);
     final bool fresh = cached != null &&
@@ -156,6 +232,31 @@ class MarketDataRepository {
     return quotes;
   }
 
+  /// Latest quotes for [tickers] in batched requests.
+  ///
+  /// Used by the sector lists, whose symbols are not part of the data-socket
+  /// subscription.
+  Future<Map<String, StockQuote>> fetchQuotes(List<String> tickers) =>
+      _api.fetchQuotes(tickers);
+
+  /// Latest values for [indices] (by default the three headline indices).
+  ///
+  /// One quotes request covers all of them; quotes are not cached because the
+  /// dashboard refreshes them while the market is open.
+  Future<List<MarketIndex>> fetchIndexQuotes({
+    List<MarketIndex> indices = MarketIndex.defaults,
+  }) async {
+    final Map<String, StockQuote> quotes = await _api.fetchQuotes(
+      indices.map((MarketIndex i) => i.ticker).toList(),
+    );
+    return indices
+        .map((MarketIndex index) {
+          final StockQuote? quote = quotes[index.ticker];
+          return quote == null ? index : index.withQuote(quote);
+        })
+        .toList();
+  }
+
   Future<MarketStatus?> fetchMarketStatus() async {
     final MarketStatus? status = await _api.fetchMarketStatus();
     if (status != null) {
@@ -192,6 +293,182 @@ class MarketDataRepository {
       return Stock.fromTicker(ticker, name: '');
     }
     return Stock.fromTicker(ticker, name: names[ticker] ?? '');
+  }
+
+  /// Searches the FYERS symbol master (NSE cash symbols only).
+  ///
+  /// Uses the cached master and downloads it from FYERS when the cache is
+  /// empty, so the search needs a network connection at most once per day.
+  Future<List<Stock>> searchSymbols(String rawQuery, {int limit = 25}) async {
+    final String query = rawQuery.trim().toUpperCase();
+    if (query.isEmpty) return <Stock>[];
+
+    Map<String, String> names = _storage.loadSymbolMaster();
+    if (names.isEmpty) {
+      try {
+        names = await _api.fetchSymbolMaster();
+        await _storage.saveSymbolMaster(names);
+      } on FyersApiException {
+        return <Stock>[];
+      }
+    }
+
+    final List<Stock> prefix = <Stock>[];
+    final List<Stock> contains = <Stock>[];
+    for (final MapEntry<String, String> entry in names.entries) {
+      final String ticker = entry.key;
+      if (!ticker.startsWith('NSE:') || !ticker.endsWith('-EQ')) continue;
+      final String symbol =
+          ticker.substring('NSE:'.length, ticker.length - '-EQ'.length);
+      final String name = entry.value.toUpperCase();
+      if (symbol.startsWith(query)) {
+        prefix.add(Stock(ticker: ticker, name: entry.value));
+      } else if (symbol.contains(query) || name.contains(query)) {
+        contains.add(Stock(ticker: ticker, name: entry.value));
+      }
+    }
+    prefix.sort((Stock a, Stock b) =>
+        a.displaySymbol.compareTo(b.displaySymbol));
+    contains.sort((Stock a, Stock b) =>
+        a.displaySymbol.compareTo(b.displaySymbol));
+    return <Stock>[...prefix, ...contains].take(limit).toList();
+  }
+
+  /// The automatic universe: the most liquid NSE cash symbols.
+  ///
+  /// All `-EQ` symbols are ranked by today's traded volume using batched quote
+  /// requests, then only the top [limit] are deep-scanned. A daily-history scan
+  /// costs one paced request per symbol, so scanning all ~1,900 NSE names would
+  /// take hours; the liquid subset finds real candidates in minutes.
+  Future<List<Stock>> marketSymbols({int limit = 120}) async {
+    final List<Stock> all = await _allCashSymbols();
+    if (all.isEmpty) return all;
+
+    Map<String, StockQuote> quotes;
+    try {
+      quotes = await _api.fetchQuotes(
+          all.map((Stock s) => s.ticker).toList(growable: false));
+    } on FyersApiException {
+      // No ranking available: stay bounded rather than scanning every symbol.
+      return all.take(limit).toList();
+    }
+
+    final List<Stock> ranked = all
+        .where((Stock s) => (quotes[s.ticker]?.volume ?? 0) > 0)
+        .toList()
+      ..sort((Stock a, Stock b) => quotes[b.ticker]!
+          .volume
+          .compareTo(quotes[a.ticker]!.volume));
+    if (ranked.isEmpty) return all.take(limit).toList();
+    return ranked.take(limit).toList();
+  }
+
+  /// Every NSE cash (`-EQ`) symbol in the FYERS master, ETFs excluded.
+  Future<List<Stock>> _allCashSymbols() async {
+    Map<String, String> names = _storage.loadSymbolMaster();
+    if (names.isEmpty) {
+      names = await _api.fetchSymbolMaster();
+      await _storage.saveSymbolMaster(names);
+    }
+    final List<Stock> symbols = <Stock>[];
+    for (final MapEntry<String, String> entry in names.entries) {
+      final String ticker = entry.key;
+      if (!ticker.startsWith('NSE:') || !ticker.endsWith('-EQ')) continue;
+      if (entry.value.toUpperCase().contains('ETF')) continue;
+      symbols.add(Stock(ticker: ticker, name: entry.value));
+    }
+    symbols.sort((Stock a, Stock b) =>
+        a.displaySymbol.compareTo(b.displaySymbol));
+    return symbols;
+  }
+
+  /// Scores a batch of symbols, sharing one quote request and one benchmark.
+  Future<
+      ({
+        List<ScanResult> results,
+        String trendLabel,
+        DateTime? benchmarkSession
+      })> scoreStocks(
+    List<Stock> stocks, {
+    required ScannerSettings settings,
+    bool forceRefresh = false,
+  }) async {
+    if (stocks.isEmpty) {
+      return (results: const <ScanResult>[], trendLabel: '', benchmarkSession: null);
+    }
+    final List<Candle> benchmark =
+        await _candlesForBenchmark(forceRefresh: forceRefresh);
+    final (String trendLabel, DateTime? benchmarkSession) =
+        _marketTrend(benchmark, settings);
+
+    Map<String, StockQuote> quotes = <String, StockQuote>{};
+    try {
+      quotes = await refreshQuotes(
+          stocks.map((Stock s) => s.ticker).toList(growable: false));
+    } on FyersApiException {
+      quotes = <String, StockQuote>{}; // scores still work without quotes
+    }
+
+    final List<ScanResult> results = <ScanResult>[];
+    for (final Stock stock in stocks) {
+      await _pace();
+      try {
+        final ({List<Candle> candles, bool fromCache, DateTime? fetchedAt}) data =
+            await candlesFor(stock, forceRefresh: forceRefresh);
+        results.add(_scanner.scan(
+          stock: stock,
+          candles: data.candles,
+          benchmarkCandles: benchmark,
+          settings: settings,
+          quote: quotes[stock.ticker],
+          now: DateTime.now(),
+        ));
+      } on FyersApiException catch (error) {
+        if (error.authExpired) rethrow;
+        // One unusable symbol must not stop a market-wide scan.
+      } catch (_) {
+        // Skip this symbol and continue with the batch.
+      }
+    }
+    return (
+      results: results,
+      trendLabel: trendLabel,
+      benchmarkSession: benchmarkSession,
+    );
+  }
+
+  /// Scores a single symbol, fetching only the data it needs.
+  ///
+  /// Used right after a symbol is added to the watchlist so its row shows a
+  /// price and a score without waiting for the next full scan.
+  Future<ScanResult> scoreStock(
+    Stock stock, {
+    required ScannerSettings settings,
+    bool forceRefresh = false,
+  }) async {
+    final List<Candle> benchmark =
+        await _candlesForBenchmark(forceRefresh: forceRefresh);
+    await _pace();
+    final ({List<Candle> candles, bool fromCache, DateTime? fetchedAt}) data =
+        await candlesFor(stock, forceRefresh: forceRefresh);
+
+    StockQuote? quote;
+    try {
+      final Map<String, StockQuote> quotes =
+          await refreshQuotes(<String>[stock.ticker]);
+      quote = quotes[stock.ticker];
+    } on FyersApiException {
+      quote = null; // the score is still useful without a live quote
+    }
+
+    return _scanner.scan(
+      stock: stock,
+      candles: data.candles,
+      benchmarkCandles: benchmark,
+      settings: settings,
+      quote: quote,
+      now: DateTime.now(),
+    );
   }
 
   /// Runs a full scan over the configured universe plus [extraStocks]

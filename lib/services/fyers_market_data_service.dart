@@ -51,6 +51,10 @@ class FyersMarketDataService {
 
   static const Duration _timeout = Duration(seconds: 25);
 
+  /// Matches a FYERS symbol such as `NSE:RELIANCE-EQ`.
+  static final RegExp _symbolPattern =
+      RegExp(r'^[A-Z0-9&]+:[A-Z0-9&\-]+$');
+
   Future<Map<String, String>> _authHeaders() async {
     final String? token = await _tokenProvider?.call();
     if (token == null || token.isEmpty) {
@@ -183,6 +187,7 @@ class FyersMarketDataService {
             change: _toDouble(values['ch']) ?? 0,
             changePercent: _toDouble(values['chp']) ?? 0,
             updatedAt: DateTime.now(),
+            volume: _toDouble(values['volume']) ?? 0,
           );
         }
       }
@@ -246,13 +251,19 @@ class FyersMarketDataService {
     for (final String line in const LineSplitter().convert(response.body)) {
       if (line.trim().isEmpty) continue;
       final List<String> columns = line.split(',');
-      if (columns.length < 4) continue;
-      final int tickerIndex =
-          columns.length > 1 && columns[1].contains(':') ? 1 : -1;
+      if (columns.length < 10) continue;
+      // The ticker is the first column shaped EXCHANGE:SYMBOL-SERIES (column 9
+      // in the NSE cash master); column 1 is the company name.
+      int tickerIndex = -1;
+      for (int i = 0; i < columns.length && i < 14; i++) {
+        if (_symbolPattern.hasMatch(columns[i].trim())) {
+          tickerIndex = i;
+          break;
+        }
+      }
       if (tickerIndex < 0) continue;
       final String ticker = columns[tickerIndex].trim();
-      final String name = columns[tickerIndex + 1].trim();
-      if (ticker.isEmpty || !ticker.contains(':')) continue;
+      final String name = columns[1].trim();
       names[ticker] = name;
     }
     if (names.isEmpty) {
