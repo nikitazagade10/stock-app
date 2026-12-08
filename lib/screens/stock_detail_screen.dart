@@ -2,10 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/scan_result.dart';
-import '../models/stock.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/live_price.dart';
 import '../widgets/price_chart.dart';
 import '../widgets/score_breakdown.dart';
 import '../widgets/status_view.dart';
@@ -22,16 +22,9 @@ class StockDetailScreen extends StatelessWidget {
     final AppState state = context.watch<AppState>();
     final bool isBuy = result.direction == ScanDirection.buy;
     final Color tone = isBuy ? AppColors.bullish : AppColors.bearish;
-    final Color toneSoft = isBuy ? AppColors.bullishSoft : AppColors.bearishSoft;
+    final Color toneSoft =
+        isBuy ? AppColors.bullishSoft : AppColors.bearishSoft;
     final TradeSetup? setup = result.setup;
-    // The streamed price wins, then the scan-time quote, then the candle close.
-    final StockQuote? live = state.liveQuoteFor(result.stock.ticker);
-    final double? close =
-        live?.lastPrice ?? result.quote?.lastPrice ?? result.metrics['close'];
-    final double? change = live?.changePercent ?? result.quote?.changePercent;
-    final DateTime? quotedAt = live?.updatedAt ?? result.quote?.updatedAt;
-    final bool hasQuote = live != null || result.quote != null;
-    final String quoteSource = live != null ? 'live' : 'quoted';
     // Cached while the stock was scored: drawing the chart costs no API call.
     final chartCandles = state.chartCandlesFor(result.stock.ticker);
 
@@ -88,8 +81,10 @@ class StockDetailScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 10),
-                            Text(
-                              '₹${formatPrice(close)}',
+                            LivePrice(
+                              ticker: result.stock.ticker,
+                              fallback: result.quote?.lastPrice ??
+                                  result.metrics['close'],
                               style: TextStyle(
                                 fontSize: 24,
                                 height: 1.1,
@@ -98,18 +93,10 @@ class StockDetailScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 2),
-                            Text(
-                              hasQuote
-                                  ? '${formatPercent(change)} today · '
-                                      '$quoteSource ${formatClock(quotedAt)}'
-                                  : 'Last close from daily candles',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: (change ?? 0) < 0
-                                    ? AppColors.bearish
-                                    : AppColors.bullish,
-                              ),
+                            LiveQuoteLine(
+                              ticker: result.stock.ticker,
+                              fallbackPercent: result.quote?.changePercent,
+                              fallbackAt: result.quote?.updatedAt,
                             ),
                           ],
                         ),
@@ -133,9 +120,8 @@ class StockDetailScreen extends StatelessWidget {
                       SignalPill(
                         label: result.isStrong ? 'SIGNAL' : 'NO SIGNAL',
                         color: result.isStrong ? tone : AppColors.muted,
-                        background: result.isStrong
-                            ? toneSoft
-                            : AppColors.background,
+                        background:
+                            result.isStrong ? toneSoft : AppColors.background,
                       ),
                       SignalPill(
                         label: 'SCORE ${result.score}',
@@ -231,7 +217,8 @@ class StockDetailScreen extends StatelessWidget {
           const SizedBox(height: 12),
           SectionCard(
             title: 'Indicative setup',
-            subtitle: 'Entry, stop and target are calculated levels, not an order.',
+            subtitle:
+                'Entry, stop and target are calculated levels, not an order.',
             child: setup == null
                 ? Text(
                     'No valid setup: the risk distance or the measured move is not usable.',
@@ -256,7 +243,8 @@ class StockDetailScreen extends StatelessWidget {
                         label: 'Reward-to-risk',
                         value: '${setup.rewardRisk.toStringAsFixed(2)}R',
                       ),
-                      _SetupRow(label: 'ATR(14)', value: formatPrice(setup.atr)),
+                      _SetupRow(
+                          label: 'ATR(14)', value: formatPrice(setup.atr)),
                       _SetupRow(
                         label: 'Measured move',
                         value: formatPrice(setup.range),
@@ -270,7 +258,8 @@ class StockDetailScreen extends StatelessWidget {
             child: Column(
               children: <Widget>[
                 _SetupRow(
-                    label: 'Close', value: formatPrice(result.metrics['close'])),
+                    label: 'Close',
+                    value: formatPrice(result.metrics['close'])),
                 _SetupRow(label: 'RSI', value: _num(result.metrics['rsi'])),
                 _SetupRow(label: 'ADX(14)', value: _num(result.metrics['adx'])),
                 _SetupRow(

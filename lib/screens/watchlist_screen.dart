@@ -7,7 +7,7 @@ import '../models/scan_result.dart';
 import '../models/stock.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
-import '../utils/formatters.dart';
+import '../widgets/live_price.dart';
 import '../widgets/status_view.dart';
 import '../widgets/stock_card.dart';
 import 'stock_detail_screen.dart';
@@ -66,8 +66,8 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
     _controller.clear();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(error ??
-            '${stock.displaySymbol} added to the watchlist.'),
+        content:
+            Text(error ?? '${stock.displaySymbol} added to the watchlist.'),
       ),
     );
   }
@@ -150,46 +150,47 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                 child: Column(
                   children: _suggestions
                       .take(10)
-                    .map(
-                      (Stock stock) => InkWell(
-                        onTap: () => _addSuggestion(stock),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      stock.displaySymbol,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.ink,
-                                      ),
-                                    ),
-                                    if (stock.name.isNotEmpty)
+                      .map(
+                        (Stock stock) => InkWell(
+                          onTap: () => _addSuggestion(stock),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 9),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
                                       Text(
-                                        stock.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                        stock.displaySymbol,
                                         style: TextStyle(
-                                          fontSize: 11,
-                                          color: AppColors.muted,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.ink,
                                         ),
                                       ),
-                                  ],
+                                      if (stock.name.isNotEmpty)
+                                        Text(
+                                          stock.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.muted,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              Icon(Icons.add_circle_outline,
-                                  size: 18, color: AppColors.muted),
-                            ],
+                                Icon(Icons.add_circle_outline,
+                                    size: 18, color: AppColors.muted),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    )
+                      )
                       .toList(),
                 ),
               ),
@@ -199,7 +200,8 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                 ? const StatusView(
                     icon: Icons.bookmark_border,
                     title: 'Watchlist is empty',
-                    message: 'Add NSE symbols to see their last price, daily change '
+                    message:
+                        'Add NSE symbols to see their last price, daily change '
                         'and scanner score. The list is stored on this device.',
                   )
                 : ListView.separated(
@@ -208,13 +210,14 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (BuildContext context, int index) {
                       final Stock stock = state.watchlist[index];
-                      final ScanResult? result = state.resultForTicker(stock.ticker);
+                      final ScanResult? result =
+                          state.resultForTicker(stock.ticker);
                       return _WatchRow(
                         stock: stock,
                         result: result,
-                        live: state.liveQuoteFor(stock.ticker),
-                        onRemove: () =>
-                            context.read<AppState>().removeFromWatchlist(stock.ticker),
+                        onRemove: () => context
+                            .read<AppState>()
+                            .removeFromWatchlist(stock.ticker),
                         onOpen: result == null
                             ? () => ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
@@ -224,7 +227,8 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                                 )
                             : () => Navigator.of(context).push(
                                   MaterialPageRoute<void>(
-                                    builder: (_) => StockDetailScreen(result: result),
+                                    builder: (_) =>
+                                        StockDetailScreen(result: result),
                                   ),
                                 ),
                       );
@@ -241,23 +245,20 @@ class _WatchRow extends StatelessWidget {
   const _WatchRow({
     required this.stock,
     required this.result,
-    this.live,
     required this.onRemove,
     required this.onOpen,
   });
 
   final Stock stock;
   final ScanResult? result;
-
-  /// Streamed quote from the data socket; wins over the scan-time quote.
-  final StockQuote? live;
   final VoidCallback onRemove;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final ScanResult? scored = result;
-    final bool isBuy = (scored?.direction ?? ScanDirection.buy) == ScanDirection.buy;
+    final bool isBuy =
+        (scored?.direction ?? ScanDirection.buy) == ScanDirection.buy;
     final Color tone = scored == null
         ? AppColors.muted
         : scored.isStrong
@@ -266,9 +267,6 @@ class _WatchRow extends StatelessWidget {
     final Color toneSoft = scored == null || !scored.isStrong
         ? AppColors.background
         : (isBuy ? AppColors.bullishSoft : AppColors.bearishSoft);
-    final double? change = live?.changePercent ?? scored?.quote?.changePercent;
-    final double? price =
-        live?.lastPrice ?? scored?.quote?.lastPrice ?? scored?.metrics['close'];
     final String name = scored?.stock.displayName.isNotEmpty == true
         ? scored!.stock.displayName
         : stock.displayName;
@@ -318,8 +316,10 @@ class _WatchRow extends StatelessWidget {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: <Widget>[
-                      Text(
-                        price == null ? '—' : '₹${formatPrice(price)}',
+                      LivePrice(
+                        ticker: stock.ticker,
+                        fallback: scored?.quote?.lastPrice ??
+                            scored?.metrics['close'],
                         style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w800,
@@ -327,17 +327,11 @@ class _WatchRow extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        change == null ? 'no quote' : formatPercent(change),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: change == null
-                              ? AppColors.muted
-                              : change < 0
-                                  ? AppColors.bearish
-                                  : AppColors.bullish,
-                        ),
+                      LiveChange(
+                        ticker: stock.ticker,
+                        fallback: scored?.quote?.changePercent,
+                        fontSize: 11,
+                        emptyText: 'no quote',
                       ),
                     ],
                   ),

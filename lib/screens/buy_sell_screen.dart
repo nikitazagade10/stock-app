@@ -102,97 +102,113 @@ class _BuySellScreenState extends State<BuySellScreen> {
           ),
           Expanded(
             child: empty
-                  ? ListView(
-                      children: <Widget>[
-                        StatusView(
-                          icon: _view == _View.below
-                              ? Icons.filter_alt_off_outlined
-                              : isBuy
-                                  ? Icons.trending_up
-                                  : Icons.trending_down,
-                          title: state.lastScan == null
-                              ? 'No scan results yet'
-                              : _view == _View.below
-                                  ? 'Nothing below threshold'
-                                  : isBuy
-                                      ? 'No buy setups scored yet'
-                                      : 'No sell setups scored yet',
-                          message: state.lastScan == null
-                              ? 'Add symbols to the Watch List — they are scored '
-                                  'automatically and listed here.'
-                              : _view == _View.below
-                                  ? 'Every scored stock qualified in the last scan.'
-                                  : 'No stock scored ${settings.minScore}+ on the '
-                                      '${isBuy ? 'buy' : 'sell'} side in the latest scan. '
-                                      'Everything that scored is in the Below tab.',
-                        ),
-                      ],
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      children: <Widget>[
-                        if (candidates.isNotEmpty) ...<Widget>[
-                          _GroupHeader(
-                            title: _view == _View.sell
-                                ? 'Strong sell candidates'
-                                : 'Strong buy candidates',
-                            count: candidates.length,
-                            subtitle: 'Scored ${settings.minScore}+ points on the '
-                                'latest scan.',
-                            color: _view == _View.sell
-                                ? AppColors.bearish
-                                : AppColors.bullish,
-                          ),
-                          ...candidates.map(
-                            (ScanResult result) => Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: StockCard(
-                                result: result,
-                                live: state.liveQuoteFor(result.stock.ticker),
-                                onTap: () => _openDetail(result),
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (watches.isNotEmpty) ...<Widget>[
-                          _GroupHeader(
-                            title: 'Below threshold',
-                            count: watches.length,
-                            subtitle: 'Scored under ${settings.minScore} or still '
-                                'missing a required condition — not a signal.',
-                            color: AppColors.warning,
-                          ),
-                          ...watches.map(
-                            (ScanResult result) => Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: StockCard(
-                                result: result,
-                                live: state.liveQuoteFor(result.stock.ticker),
-                                onTap: () => _openDetail(result),
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        Text(
-                          _view == _View.sell
-                              ? 'Bearish setups are exit-watch information. This app does '
-                                  'not recommend shorting or selling your holdings.'
-                              : 'Scores are a transparent technical ranking, not a '
-                                  'probability of profit. No order can be placed here.',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: AppColors.muted,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
+                ? ListView(
+                    children: <Widget>[
+                      StatusView(
+                        icon: _view == _View.below
+                            ? Icons.filter_alt_off_outlined
+                            : isBuy
+                                ? Icons.trending_up
+                                : Icons.trending_down,
+                        title: state.lastScan == null
+                            ? 'No scan results yet'
+                            : _view == _View.below
+                                ? 'Nothing below threshold'
+                                : isBuy
+                                    ? 'No buy setups scored yet'
+                                    : 'No sell setups scored yet',
+                        message: state.lastScan == null
+                            ? 'Add symbols to the Watch List — they are scored '
+                                'automatically and listed here.'
+                            : _view == _View.below
+                                ? 'Every scored stock qualified in the last scan.'
+                                : 'No stock scored ${settings.minScore}+ on the '
+                                    '${isBuy ? 'buy' : 'sell'} side in the latest scan. '
+                                    'Everything that scored is in the Below tab.',
+                      ),
+                    ],
+                  )
+                // Built lazily: only the cards on screen exist, so a scan
+                // update does not build the whole list.
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    itemCount: _itemCount(candidates, watches),
+                    itemBuilder: (BuildContext context, int index) => _itemAt(
+                      index,
+                      candidates,
+                      watches,
+                      settings.minScore,
                     ),
+                  ),
           ),
         ],
       ),
     );
   }
+
+  /// Header + cards for the buy/sell group, header + cards for the below
+  /// group, then the footnote.
+  int _itemCount(List<ScanResult> candidates, List<ScanResult> watches) =>
+      (candidates.isEmpty ? 0 : candidates.length + 1) +
+      (watches.isEmpty ? 0 : watches.length + 1) +
+      1;
+
+  Widget _itemAt(
+    int index,
+    List<ScanResult> candidates,
+    List<ScanResult> watches,
+    int minScore,
+  ) {
+    int cursor = index;
+    if (candidates.isNotEmpty) {
+      if (cursor == 0) {
+        return _GroupHeader(
+          title: _view == _View.sell
+              ? 'Strong sell candidates'
+              : 'Strong buy candidates',
+          count: candidates.length,
+          subtitle: 'Scored $minScore+ points on the latest scan.',
+          color: _view == _View.sell ? AppColors.bearish : AppColors.bullish,
+        );
+      }
+      cursor -= 1;
+      if (cursor < candidates.length) return _card(candidates[cursor]);
+      cursor -= candidates.length;
+    }
+    if (watches.isNotEmpty) {
+      if (cursor == 0) {
+        return _GroupHeader(
+          title: 'Below threshold',
+          count: watches.length,
+          subtitle: 'Scored under $minScore or still missing a required '
+              'condition — not a signal.',
+          color: AppColors.warning,
+        );
+      }
+      cursor -= 1;
+      if (cursor < watches.length) return _card(watches[cursor]);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        _view == _View.sell
+            ? 'Bearish setups are exit-watch information. This app does not '
+                'recommend shorting or selling your holdings.'
+            : 'Scores are a transparent technical ranking, not a probability '
+                'of profit. No order can be placed here.',
+        style: TextStyle(
+          fontSize: 11,
+          color: AppColors.muted,
+          height: 1.4,
+        ),
+      ),
+    );
+  }
+
+  Widget _card(ScanResult result) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: StockCard(result: result, onTap: () => _openDetail(result)),
+      );
 }
 
 class _GroupHeader extends StatelessWidget {

@@ -3,30 +3,25 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/scan_result.dart';
-import '../models/stock.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import 'live_price.dart';
 
 /// Candidate card: score ring, price, signal pills, trade levels and the main
 /// indicator values for the setup.
 class StockCard extends StatelessWidget {
-  const StockCard({super.key, required this.result, this.onTap, this.live});
+  const StockCard({super.key, required this.result, this.onTap});
 
   final ScanResult result;
   final VoidCallback? onTap;
-
-  /// Streamed quote from the data socket; wins over the scan-time quote.
-  final StockQuote? live;
 
   @override
   Widget build(BuildContext context) {
     final bool isBuy = result.direction == ScanDirection.buy;
     final Color tone = isBuy ? AppColors.bullish : AppColors.bearish;
-    final Color toneSoft = isBuy ? AppColors.bullishSoft : AppColors.bearishSoft;
+    final Color toneSoft =
+        isBuy ? AppColors.bullishSoft : AppColors.bearishSoft;
     final TradeSetup? setup = result.setup;
-    final double? close =
-        live?.lastPrice ?? result.quote?.lastPrice ?? result.metrics['close'];
-    final double? change = live?.changePercent ?? result.quote?.changePercent;
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -62,7 +57,8 @@ class StockCard extends StatelessWidget {
                           result.stock.displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: AppColors.muted),
+                          style:
+                              TextStyle(fontSize: 11, color: AppColors.muted),
                         ),
                       ],
                     ),
@@ -71,8 +67,10 @@ class StockCard extends StatelessWidget {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: <Widget>[
-                      Text(
-                        '₹${formatPrice(close)}',
+                      LivePrice(
+                        ticker: result.stock.ticker,
+                        fallback:
+                            result.quote?.lastPrice ?? result.metrics['close'],
                         style: TextStyle(
                           fontSize: 15.5,
                           fontWeight: FontWeight.w800,
@@ -80,15 +78,9 @@ class StockCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        formatPercent(change),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: (change ?? 0) < 0
-                              ? AppColors.bearish
-                              : AppColors.bullish,
-                        ),
+                      LiveChange(
+                        ticker: result.stock.ticker,
+                        fallback: result.quote?.changePercent,
                       ),
                     ],
                   ),
@@ -172,7 +164,6 @@ class ScoreRing extends StatelessWidget {
     required this.color,
     this.size = 52,
   });
-
 
   /// `null` draws an empty ring with a dash (a symbol that has no score yet).
   final int? score;

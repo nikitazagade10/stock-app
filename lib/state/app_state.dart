@@ -18,6 +18,7 @@ import '../services/fyers_data_socket.dart';
 import '../services/fyers_market_data_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/token_store.dart';
+import 'market_stream.dart';
 
 /// Single source of truth for the four screens (simple `ChangeNotifier` state).
 class AppState extends ChangeNotifier {
@@ -51,18 +52,15 @@ class AppState extends ChangeNotifier {
   String? _lastError;
   bool _initialised = false;
 
-  List<MarketIndex> _indices = MarketIndex.defaults;
-  List<MarketIndex> _sectors = MarketIndex.sectors;
   DateTime? _indicesFetchedAt;
   String? _indicesError;
   bool _indicesLoading = false;
   Timer? _indexTimer;
-  Timer? _indexNotifyTimer;
   FyersDataSocket? _indexSocket;
-  DateTime? _lastIndexTickAt;
 
-  /// Prices pushed by the data socket, keyed by FYERS symbol.
-  final Map<String, StockQuote> _liveQuotes = <String, StockQuote>{};
+  /// Prices and index values pushed by the data socket. They live in their own
+  /// notifier so a tick never rebuilds the screens, only the price texts.
+  final MarketStream _marketStream = MarketStream();
   final Map<String, DateTime> _quotesFetchedAt = <String, DateTime>{};
   List<String> _liveSymbols = <String>[];
 
@@ -91,6 +89,7 @@ class AppState extends ChangeNotifier {
     }
     await updateSettings(_settings.copyWith(themeMode: mode));
   }
+
   List<Stock> get watchlist => List<Stock>.unmodifiable(_watchlist);
   ScanRun? get lastScan => _lastScan;
   bool get isScanning => _isScanning;
@@ -109,11 +108,14 @@ class AppState extends ChangeNotifier {
   /// One-shot message for a snack bar (set by the deep-link handler).
   String? get loginNotice => _loginNotice;
 
+  /// Streamed prices and index values, watched by the widgets that show them.
+  MarketStream get marketStream => _marketStream;
+
   /// Nifty 50, Bank Nifty and Sensex with their latest quote.
-  List<MarketIndex> get marketIndices => _indices;
+  List<MarketIndex> get marketIndices => _marketStream.indices;
 
   /// NSE sectoral indices with today's move.
-  List<MarketIndex> get sectorIndices => _sectors;
+  List<MarketIndex> get sectorIndices => _marketStream.sectors;
 
   /// When the index values on screen were last fetched.
   DateTime? get indicesFetchedAt => _indicesFetchedAt;
@@ -127,22 +129,20 @@ class AppState extends ChangeNotifier {
   bool get isMarketOpenNow => _isMarketOpen(DateTime.now());
 
   /// Latest streamed quote for [ticker], or null when nothing is streaming.
-  StockQuote? liveQuoteFor(String ticker) => _liveQuotes[ticker];
+  StockQuote? liveQuoteFor(String ticker) => _marketStream.quoteFor(ticker);
 
   /// How many symbols the data socket is subscribed to.
   int get liveSymbolCount => _liveSymbols.length;
 
   /// True while the FYERS data socket is pushing index prices (a tick in the
   /// last 45 seconds). REST quotes cover the dashboard when this is false.
-  bool get isIndexStreamLive {
-    final DateTime? last = _lastIndexTickAt;
-    return last != null &&
-        DateTime.now().difference(last) < const Duration(seconds: 45);
-  }
+  bool get isIndexStreamLive => _marketStream.isLive;
 
   List<ScanResult> get buyCandidates => _lastScan?.buys ?? const <ScanResult>[];
-  List<ScanResult> get sellCandidates => _lastScan?.sells ?? const <ScanResult>[];
-  List<ScanResult> get nearMisses => _lastScan?.nearMisses ?? const <ScanResult>[];
+  List<ScanResult> get sellCandidates =>
+      _lastScan?.sells ?? const <ScanResult>[];
+  List<ScanResult> get nearMisses =>
+      _lastScan?.nearMisses ?? const <ScanResult>[];
 
   Future<void> init() async {
     _settings = _storage.loadSettings();
@@ -369,7 +369,7 @@ class AppState extends ChangeNotifier {
   Future<void> signOut() async {
     await _indexSocket?.dispose();
     _indexSocket = null;
-    _lastIndexTickAt = null;
+    _marketStream.clear();
     await _auth.signOut();
     await _storage.clearPendingAuthState();
     _pendingAuthState = null;
@@ -390,8 +390,7 @@ class AppState extends ChangeNotifier {
   Future<void> refreshScan({bool force = true}) async {
     if (_isScanning) return;
     if (!_connected) {
-      _lastError =
-          'Not connected to FYERS. Connect in Settings first.';
+      _lastError = 'Not connected to FYERS. Connect in Settings first.';
       notifyListeners();
       return;
     }
@@ -441,8 +440,7 @@ class AppState extends ChangeNotifier {
         scored += end - start;
         _scanProgress = scored / symbols.length;
         _scanStage = 'Scoring $scored of ${symbols.length} symbols…';
-        _lastScan = _buildRun(
-            merged, startedAt, marketStatus, batch.trendLabel,
+        _lastScan = _buildRun(merged, startedAt, marketStatus, batch.trendLabel,
             batch.benchmarkSession);
         // Checkpoint periodically so a long scan survives an app restart.
         if (scored % (batchSize * 10) == 0) {
@@ -496,9 +494,8 @@ class AppState extends ChangeNotifier {
       errors: _lastScan?.errors ?? const <String, String>{},
       startedAt: startedAt,
       finishedAt: now,
-      marketTrendLabel: trendLabel.isEmpty
-          ? (_lastScan?.marketTrendLabel ?? '')
-          : trendLabel,
+      marketTrendLabel:
+          trendLabel.isEmpty ? (_lastScan?.marketTrendLabel ?? '') : trendLabel,
       benchmarkLastSession: benchmarkSession ?? _lastScan?.benchmarkLastSession,
       quotesFetchedAt: now,
       marketStatus: marketStatus ?? _lastScan?.marketStatus,
@@ -516,14 +513,16 @@ class AppState extends ChangeNotifier {
     _isLoadingQuotes = true;
     notifyListeners();
     try {
-      final Map<String, StockQuote> quotes = await _repository.refreshQuotes(tickers);
+      final Map<String, StockQuote> quotes =
+          await _repository.refreshQuotes(tickers);
       final ScanRun? run = _lastScan;
       if (run != null && quotes.isNotEmpty) {
         _lastScan = ScanRun(
           results: run.results
-              .map((ScanResult result) => quotes.containsKey(result.stock.ticker)
-                  ? _replaceQuote(result, quotes[result.stock.ticker]!)
-                  : result)
+              .map((ScanResult result) =>
+                  quotes.containsKey(result.stock.ticker)
+                      ? _replaceQuote(result, quotes[result.stock.ticker]!)
+                      : result)
               .toList(),
           errors: run.errors,
           startedAt: run.startedAt,
@@ -619,7 +618,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> removeFromWatchlist(String ticker) async {
     _watchlist = await _watchlistRepository.remove(ticker);
-    _liveQuotes.remove(ticker);
+    _marketStream.removeQuote(ticker);
     _syncLiveSubscription();
     notifyListeners();
   }
@@ -645,20 +644,21 @@ class AppState extends ChangeNotifier {
     final List<String> missing = tickers.where((String ticker) {
       if (force) return true;
       final DateTime? at = _quotesFetchedAt[ticker];
-      return _liveQuotes[ticker] == null ||
+      return _marketStream.quoteFor(ticker) == null ||
           at == null ||
           now.difference(at) > maxAge;
     }).toList(growable: false);
     if (missing.isEmpty) return;
     try {
-      final Map<String, StockQuote> quotes = await _repository.fetchQuotes(missing);
+      final Map<String, StockQuote> quotes =
+          await _repository.fetchQuotes(missing);
       if (quotes.isEmpty) return;
       final DateTime fetchedAt = DateTime.now();
-      _liveQuotes.addAll(quotes);
       for (final String ticker in quotes.keys) {
         _quotesFetchedAt[ticker] = fetchedAt;
       }
-      notifyListeners();
+      // Only the widgets showing a price need to hear about refreshed quotes.
+      _marketStream.setQuotes(quotes);
     } on FyersApiException {
       // Offline or rate-limited: the list falls back to scan-time data.
     }
@@ -694,7 +694,7 @@ class AppState extends ChangeNotifier {
   /// universe in score order, capped at the plan's 100-symbol limit.
   List<String> _liveSymbolsDesired() {
     final List<String> ordered = <String>[
-                ...MarketIndex.defaults.map((MarketIndex index) => index.ticker),
+      ...MarketIndex.defaults.map((MarketIndex index) => index.ticker),
       ...MarketIndex.sectors.map((MarketIndex index) => index.ticker),
       ..._watchlist.map((Stock stock) => stock.ticker),
       ...?_lastScan?.results.map((ScanResult result) => result.stock.ticker),
@@ -724,53 +724,14 @@ class AppState extends ChangeNotifier {
     unawaited(_indexSocket!.connect(symbols: desired));
   }
 
-  /// Applies one streamed index price. Rebuilds are throttled because the
-  /// socket can push several ticks a second.
+  /// Applies one streamed price. The stream owns the throttled notifications,
+  /// so a tick never rebuilds AppState's listeners.
   void _applyLiveTick(LiveTick tick) {
-    if (!tick.isIndex) {
-      _liveQuotes[tick.symbol] = StockQuote(
-        ticker: tick.symbol,
-        lastPrice: tick.lastPrice,
-        change: tick.change ?? 0,
-        changePercent: tick.changePercent ?? 0,
-        updatedAt: tick.receivedAt,
-      );
-      _scheduleNotify();
-      return;
+    _marketStream.applyTick(tick);
+    if (tick.isIndex && _indicesFetchedAt == null) {
+      _indicesFetchedAt = tick.receivedAt;
+      _indicesError = null;
     }
-    final bool isHeadline = _indices
-        .any((MarketIndex index) => index.ticker == tick.symbol);
-    final List<MarketIndex> source = isHeadline ? _indices : _sectors;
-    final int at = source
-        .indexWhere((MarketIndex index) => index.ticker == tick.symbol);
-    if (at < 0) return;
-    final MarketIndex current = source[at];
-    final List<MarketIndex> next = List<MarketIndex>.of(source);
-    next[at] = MarketIndex(
-      ticker: current.ticker,
-      name: current.name,
-      lastPrice: tick.lastPrice,
-      change: tick.change ?? current.change,
-      changePercent: tick.changePercent ?? current.changePercent,
-      updatedAt: tick.receivedAt,
-    );
-    if (isHeadline) {
-      _indices = next;
-    } else {
-      _sectors = next;
-    }
-    _indicesFetchedAt ??= tick.receivedAt;
-    _indicesError = null;
-    _lastIndexTickAt = tick.receivedAt;
-    _scheduleNotify();
-  }
-
-  void _scheduleNotify() {
-    if (_indexNotifyTimer != null) return;
-    _indexNotifyTimer = Timer(const Duration(milliseconds: 250), () {
-      _indexNotifyTimer = null;
-      notifyListeners();
-    });
   }
 
   /// Fetches Nifty 50, Bank Nifty and Sensex from FYERS.
@@ -783,8 +744,10 @@ class AppState extends ChangeNotifier {
       );
       if (next.any((MarketIndex index) => index.hasQuote)) {
         final int headline = MarketIndex.defaults.length;
-        _indices = next.sublist(0, headline);
-        _sectors = next.sublist(headline);
+        _marketStream.setIndices(
+          indices: next.sublist(0, headline),
+          sectors: next.sublist(headline),
+        );
         _indicesFetchedAt = DateTime.now();
         _indicesError = null;
         notifyListeners();
@@ -818,7 +781,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _indexTimer?.cancel();
-    _indexNotifyTimer?.cancel();
+    _marketStream.dispose();
     unawaited(_indexSocket?.dispose());
     super.dispose();
   }

@@ -8,6 +8,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/watchlist_screen.dart';
 import 'state/app_state.dart';
+import 'state/market_stream.dart';
 import 'theme/app_theme.dart';
 
 class SwingScannerApp extends StatelessWidget {
@@ -22,19 +23,27 @@ class SwingScannerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider<AppState>.value(
       value: state,
-      child: Consumer<AppState>(
-        builder: (BuildContext context, AppState state, Widget? _) => MaterialApp(
-          title: 'Swing Scanner',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: state.themeMode,
-          // Point the AppColors palette at the brightness actually on screen.
-          builder: (BuildContext context, Widget? child) {
-            AppColors.useDark(Theme.of(context).brightness == Brightness.dark);
-            return child ?? const SizedBox.shrink();
-          },
-          home: const _LoginNoticeListener(child: RootShell()),
+      child: ChangeNotifierProvider<MarketStream>.value(
+        value: state.marketStream,
+        // Only the theme choice rebuilds the app; live ticks go to the widgets
+        // that show a price, never to MaterialApp.
+        child: Selector<AppState, ThemeMode>(
+          selector: (BuildContext _, AppState appState) => appState.themeMode,
+          builder: (BuildContext context, ThemeMode themeMode, Widget? _) =>
+              MaterialApp(
+            title: 'Swing Scanner',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            themeMode: themeMode,
+            // Point the AppColors palette at the brightness actually on screen.
+            builder: (BuildContext context, Widget? child) {
+              AppColors.useDark(
+                  Theme.of(context).brightness == Brightness.dark);
+              return child ?? const SizedBox.shrink();
+            },
+            home: const _LoginNoticeListener(child: RootShell()),
+          ),
         ),
       ),
     );
