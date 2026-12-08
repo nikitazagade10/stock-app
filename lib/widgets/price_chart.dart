@@ -283,8 +283,8 @@ class _PricePainter extends CustomPainter {
     _base.grid(canvas, size);
     _base.label(canvas, formatPrice(max), Offset(size.width - 2, 1),
         rightAligned: true, color: AppColors.muted);
-    _base.label(canvas, formatPrice(min),
-        Offset(size.width - 2, size.height - 12),
+    _base.label(
+        canvas, formatPrice(min), Offset(size.width - 2, size.height - 12),
         rightAligned: true, color: AppColors.muted);
 
     void draw(List<double?> series, Color color, double width) {

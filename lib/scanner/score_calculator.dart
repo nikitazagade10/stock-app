@@ -24,25 +24,29 @@ class ScoreEvaluation {
   bool get passesGates => failedGates.isEmpty;
 
   /// Score factors ordered by weight, for display.
-  List<ScoreFactor> get sortedFactors =>
-      List<ScoreFactor>.of(factors)
-        ..sort((ScoreFactor a, ScoreFactor b) => b.max.compareTo(a.max));
+  List<ScoreFactor> get sortedFactors => List<ScoreFactor>.of(factors)
+    ..sort((ScoreFactor a, ScoreFactor b) => b.max.compareTo(a.max));
 }
 
 /// Transparent 100-point technical score.
 ///
 /// | Factor | Max | Points |
 /// | --- | --- | --- |
-/// | Trend | 25 | above EMA20 7, above EMA50 7, above EMA200 6, EMA50 rising 5 |
-/// | Relative strength | 20 | beats Nifty over 20d 10, over 60d 10 |
-/// | Breakout | 20 | close beyond prior 20-day extreme 20, within 0.5% 12 |
-/// | Volume | 15 | >= 1.5x 20-day average 15, >= average 8 |
-/// | Momentum | 10 | RSI in range 4, MACD confirmation 3, ADX >= threshold 3 |
+/// | Trend | 20 | above EMA20 6, above EMA50 5, above EMA200 5, EMA50 rising 4 |
+/// | Relative strength | 15 | beats Nifty over 20d 8, over 60d 7 |
+/// | Breakout | 15 | close beyond prior 20-day extreme 15, within 0.5% 9 |
+/// | Volume | 12 | >= 1.5x 20-day average 12, >= average 6 |
+/// | Momentum | 8 | RSI in range 3, MACD confirmation 3, ADX >= threshold 2 |
+/// | Setup quality | 20 | contraction 8, accumulation 6, extension 6 |
+/// | Risk/reward | 10 | >= 1.5x minimum 10, >= minimum 7, any valid setup 3 |
 ///
 /// The mandatory momentum gate is RSI inside the configured range and ADX at or
 /// above the threshold; MACD confirmation adds points but is not a hard gate,
 /// because a trending stock can sit exactly at MACD line = signal.
-/// | Risk/reward | 10 | >= 1.5x minimum 10, >= minimum 7, any valid setup 3 |
+///
+/// Setup quality ranks the *base* a signal comes from and is never a gate: a
+/// quiet, coiling base with dry volume earns it, and an entry that has already
+/// run away from the trigger and EMA loses it.
 ///
 /// The sell score is computed independently with mirrored evidence; it is
 /// never `100 - buyScore`.
@@ -67,29 +71,30 @@ class ScoreCalculator {
     final double? emaLong = snapshot.emaLong;
     final double? slope = snapshot.emaMediumSlope;
 
-    final bool aboveShort =
-        emaShort != null && (isBuy ? snapshot.close > emaShort : snapshot.close < emaShort);
+    final bool aboveShort = emaShort != null &&
+        (isBuy ? snapshot.close > emaShort : snapshot.close < emaShort);
     final bool aboveMedium = emaMedium != null &&
         (isBuy ? snapshot.close > emaMedium : snapshot.close < emaMedium);
-    final bool aboveLong =
-        emaLong != null && (isBuy ? snapshot.close > emaLong : snapshot.close < emaLong);
+    final bool aboveLong = emaLong != null &&
+        (isBuy ? snapshot.close > emaLong : snapshot.close < emaLong);
     final bool slopeOk = slope != null && (isBuy ? slope > 0 : slope < 0);
 
     int trendPoints = 0;
-    if (aboveShort) trendPoints += 7;
-    if (aboveMedium) trendPoints += 7;
-    if (aboveLong) trendPoints += 6;
-    if (slopeOk) trendPoints += 5;
+    if (aboveShort) trendPoints += 6;
+    if (aboveMedium) trendPoints += 5;
+    if (aboveLong) trendPoints += 5;
+    if (slopeOk) trendPoints += 4;
 
     factors.add(ScoreFactor(
       key: 'trend',
       label: 'Trend (EMA stack)',
       earned: trendPoints,
-      max: 25,
-      passed: trendPoints == 25,
-      note: _trendNote(snapshot, settings, isBuy, aboveShort, aboveMedium, aboveLong, slopeOk),
+      max: 20,
+      passed: trendPoints == 20,
+      note: _trendNote(snapshot, settings, isBuy, aboveShort, aboveMedium,
+          aboveLong, slopeOk),
     ));
-    if (trendPoints < 25) {
+    if (trendPoints < 20) {
       failed.add(isBuy
           ? 'Trend is not fully bullish: price must be above all three EMAs with a rising EMA${settings.emaMedium}.'
           : 'Trend is not fully bearish: price must be below all three EMAs with a falling EMA${settings.emaMedium}.');
@@ -99,20 +104,20 @@ class ScoreCalculator {
     final double? rsShort = snapshot.rsShort;
     final double? rsLong = snapshot.rsLong;
     int rsPoints = 0;
-    if (rsShort != null && (isBuy ? rsShort > 0 : rsShort < 0)) rsPoints += 10;
-    if (rsLong != null && (isBuy ? rsLong > 0 : rsLong < 0)) rsPoints += 10;
+    if (rsShort != null && (isBuy ? rsShort > 0 : rsShort < 0)) rsPoints += 8;
+    if (rsLong != null && (isBuy ? rsLong > 0 : rsLong < 0)) rsPoints += 7;
     factors.add(ScoreFactor(
       key: 'relative_strength',
       label: 'Relative strength vs Nifty',
       earned: rsPoints,
-      max: 20,
-      passed: rsPoints == 20,
+      max: 15,
+      passed: rsPoints == 15,
       note: rsShort == null || rsLong == null
           ? 'Not enough benchmark history'
           : '${_signed(rsShort)} pts over ${settings.rsShortLookback}d, '
               '${_signed(rsLong)} pts over ${settings.rsLongLookback}d',
     ));
-    if (rsPoints < 20) {
+    if (rsPoints < 15) {
       failed.add(isBuy
           ? 'Stock is not outperforming Nifty over both lookbacks.'
           : 'Stock is not underperforming Nifty over both lookbacks.');
@@ -127,17 +132,17 @@ class ScoreCalculator {
     if (priorHigh != null && priorLow != null) {
       if (isBuy) {
         if (snapshot.close > priorHigh) {
-          breakoutPoints = 20;
+          breakoutPoints = 15;
           breakoutConfirmed = true;
         } else if (snapshot.close >= priorHigh * 0.995) {
-          breakoutPoints = 12;
+          breakoutPoints = 9;
         }
       } else {
         if (snapshot.close < priorLow) {
-          breakoutPoints = 20;
+          breakoutPoints = 15;
           breakoutConfirmed = true;
         } else if (snapshot.close <= priorLow * 1.005) {
-          breakoutPoints = 12;
+          breakoutPoints = 9;
         }
       }
     }
@@ -145,7 +150,7 @@ class ScoreCalculator {
       key: 'breakout',
       label: 'Breakout / breakdown',
       earned: breakoutPoints,
-      max: 20,
+      max: 15,
       passed: breakoutConfirmed,
       note: priorHigh == null || priorLow == null
           ? 'Not enough history for the breakout window'
@@ -164,23 +169,23 @@ class ScoreCalculator {
     int volumePoints = 0;
     if (relVolume != null) {
       if (relVolume >= settings.volumeMultiplier) {
-        volumePoints = 15;
+        volumePoints = 12;
       } else if (relVolume >= 1.0) {
-        volumePoints = 8;
+        volumePoints = 6;
       }
     }
     factors.add(ScoreFactor(
       key: 'volume',
       label: 'Volume confirmation',
       earned: volumePoints,
-      max: 15,
-      passed: volumePoints == 15,
+      max: 12,
+      passed: volumePoints == 12,
       note: relVolume == null
           ? 'No 20-day volume average available'
           : '${relVolume.toStringAsFixed(2)}x the 20-day average '
               '(needs ${settings.volumeMultiplier.toStringAsFixed(2)}x)',
     ));
-    if (volumePoints < 15) {
+    if (volumePoints < 12) {
       failed.add(
           'Volume is below the ${settings.volumeMultiplier.toStringAsFixed(2)}x confirmation threshold.');
     }
@@ -200,14 +205,14 @@ class ScoreCalculator {
     final bool adxOk = adx != null && adx.adx >= settings.adxThreshold;
 
     int momentumPoints = 0;
-    if (rsiOk) momentumPoints += 4;
+    if (rsiOk) momentumPoints += 3;
     if (macdOk) momentumPoints += 3;
-    if (adxOk) momentumPoints += 3;
+    if (adxOk) momentumPoints += 2;
     factors.add(ScoreFactor(
       key: 'momentum',
       label: 'Momentum (RSI/MACD/ADX)',
       earned: momentumPoints,
-      max: 10,
+      max: 8,
       passed: rsiOk && adxOk,
       note: rsiValue == null || macd == null || adx == null
           ? 'Momentum indicators not ready'
@@ -220,6 +225,90 @@ class ScoreCalculator {
       failed.add(
           'Momentum is not supportive: RSI must be inside the configured range and ADX at or above the threshold.');
     }
+
+    // ---- Setup quality (20) ----------------------------------------------
+    // Scores the base a signal comes from, not the chart pattern itself:
+    //   1. contraction - ATR and range shrinking into a tight base;
+    //   2. accumulation - volume drying up before the move and a signal bar
+    //      that closes near its own extreme;
+    //   3. extension - price still close to the trigger level and to EMA20, so
+    //      entries that have already run are penalised.
+    // Deliberately not a gate: a chased breakout is a weaker buy, not an
+    // invisible one.
+    final double? contraction = snapshot.atrContraction;
+    final double? compression = snapshot.rangeCompression;
+    final double? baseVolume = snapshot.baseVolumeRatio;
+    final double? closeLocation = snapshot.closeLocationValue;
+    final double? levelExtension =
+        isBuy ? snapshot.extensionAboveTrigger : snapshot.extensionBelowTrigger;
+    final double? emaDistance = snapshot.distanceFromEmaShortPct;
+    final double? emaExtension =
+        emaDistance == null ? null : (isBuy ? emaDistance : -emaDistance);
+
+    int contractionPoints = 0;
+    if (contraction != null) {
+      if (contraction <= 0.70) {
+        contractionPoints += 4;
+      } else if (contraction <= 0.85) {
+        contractionPoints += 2;
+      }
+    }
+    if (compression != null) {
+      if (compression <= 0.60) {
+        contractionPoints += 4;
+      } else if (compression <= 0.80) {
+        contractionPoints += 2;
+      }
+    }
+
+    int accumulationPoints = 0;
+    if (baseVolume != null) {
+      if (baseVolume <= 0.80) {
+        accumulationPoints += 3;
+      } else if (baseVolume <= 1.00) {
+        accumulationPoints += 1;
+      }
+    }
+    if (closeLocation != null) {
+      final double closeQuality = isBuy ? closeLocation : 1 - closeLocation;
+      if (closeQuality >= 0.60) {
+        accumulationPoints += 3;
+      } else if (closeQuality >= 0.45) {
+        accumulationPoints += 1;
+      }
+    }
+
+    int extensionPoints = 0;
+    if (levelExtension != null) {
+      if (levelExtension <= 3.0 && levelExtension >= -8.0) {
+        extensionPoints += 3;
+      } else if (levelExtension > 3.0 && levelExtension <= 6.0) {
+        extensionPoints += 1;
+      }
+    }
+    if (emaExtension != null) {
+      if (emaExtension <= 5.0) {
+        extensionPoints += 3;
+      } else if (emaExtension <= 8.0) {
+        extensionPoints += 1;
+      }
+    }
+
+    final int qualityPoints =
+        contractionPoints + accumulationPoints + extensionPoints;
+    factors.add(ScoreFactor(
+      key: 'setup_quality',
+      label: 'Setup quality (base, volume, extension)',
+      earned: qualityPoints,
+      max: 20,
+      passed: qualityPoints == 20,
+      note: 'ATR ${_ratio(contraction)}x of 40d ago, '
+          'range ${_ratio(compression)}x of 60d; '
+          'base volume ${_ratio(baseVolume)}x of 50d avg, '
+          'close at ${_percent(closeLocation)} of bar range; '
+          '${_signedPct(levelExtension)} beyond the trigger, '
+          '${_signedPct(emaExtension)} from EMA${settings.emaShort}.',
+    ));
 
     // ---- Risk / reward (10) ----------------------------------------------
     final TradeSetup? setup = buildSetup(snapshot, settings, direction);
@@ -245,13 +334,15 @@ class ScoreCalculator {
               '(entry ${_price(setup.entry)}, stop ${_price(setup.stop)}, target ${_price(setup.target)})',
     ));
     if (setup == null) {
-      failed.add('No valid stop/target: the setup has no sensible risk distance.');
+      failed.add(
+          'No valid stop/target: the setup has no sensible risk distance.');
     } else if (setup.rewardRisk < settings.minRewardRisk) {
       failed.add(
           'Reward-to-risk ${setup.rewardRisk.toStringAsFixed(2)} is below the ${settings.minRewardRisk.toStringAsFixed(2)} minimum.');
     }
 
-    final int score = factors.fold<int>(0, (int sum, ScoreFactor f) => sum + f.earned);
+    final int score =
+        factors.fold<int>(0, (int sum, ScoreFactor f) => sum + f.earned);
 
     // Market / sector trend filter gate.
     if (settings.marketFilterEnabled) {
@@ -293,7 +384,8 @@ class ScoreCalculator {
     if (direction == ScanDirection.buy) {
       final double? level = snapshot.priorHigh;
       if (level == null) return null;
-      final double stop = _clampStop(entry, level - atr * 0.5, atr, isBuy: true);
+      final double stop =
+          _clampStop(entry, level - atr * 0.5, atr, isBuy: true);
       final double risk = entry - stop;
       if (risk <= 0 || risk > entry * 0.10) return null;
       final double? high = snapshot.rangeHigh;
@@ -369,6 +461,16 @@ class ScoreCalculator {
 
   static String _signed(double value) =>
       '${value >= 0 ? '+' : ''}${value.toStringAsFixed(1)}';
+
+  static String _ratio(double? value) =>
+      value == null ? 'n/a' : value.toStringAsFixed(2);
+
+  static String _percent(double? value) =>
+      value == null ? 'n/a' : '${(value * 100).toStringAsFixed(0)}%';
+
+  static String _signedPct(double? value) => value == null
+      ? 'n/a'
+      : '${value >= 0 ? '+' : ''}${value.toStringAsFixed(1)}%';
 
   static String _price(double? value) =>
       value == null ? 'n/a' : value.toStringAsFixed(2);

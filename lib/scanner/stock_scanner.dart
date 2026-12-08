@@ -48,7 +48,8 @@ class StockScanner {
   }) {
     final DateTime evaluatedAt = now ?? DateTime.now();
     final List<Candle> clean = cleanCandles(candles, now: evaluatedAt);
-    final List<Candle> benchmark = cleanCandles(benchmarkCandles, now: evaluatedAt);
+    final List<Candle> benchmark =
+        cleanCandles(benchmarkCandles, now: evaluatedAt);
 
     if (clean.length < settings.requiredCandles) {
       return ScanResult.insufficient(
@@ -62,7 +63,8 @@ class StockScanner {
       return ScanResult.insufficient(
         stock: stock,
         evaluatedAt: evaluatedAt,
-        reason: 'Benchmark (${settings.rsLongLookback}-day) history is unavailable.',
+        reason:
+            'Benchmark (${settings.rsLongLookback}-day) history is unavailable.',
       );
     }
 

@@ -19,7 +19,7 @@ void main() {
   const ScannerSettings settings = ScannerSettings();
 
   group('Score calculator', () {
-    test('an uptrend earns the full 25 trend points and passes the trend gate',
+    test('an uptrend earns the full 20 trend points and passes the trend gate',
         () {
       final IndicatorSnapshot snapshot = IndicatorCalculator.snapshot(
         candles: candlesFromCloses(trendingCloses(300, driftPct: 0.2)),
@@ -33,7 +33,8 @@ void main() {
       );
       final ScoreFactor trend =
           evaluation.factors.firstWhere((ScoreFactor f) => f.key == 'trend');
-      expect(trend.earned, 25);
+      expect(trend.earned, 20);
+      expect(trend.max, 20);
       expect(trend.passed, isTrue);
     });
 
@@ -53,17 +54,18 @@ void main() {
         settings: settings,
         direction: ScanDirection.sell,
       );
+      expect(buy.factors.firstWhere((ScoreFactor f) => f.key == 'trend').earned,
+          0);
       expect(
-          buy.factors.firstWhere((ScoreFactor f) => f.key == 'trend').earned, 0);
-      expect(
-          sell.factors.firstWhere((ScoreFactor f) => f.key == 'trend').earned, 25);
+          sell.factors.firstWhere((ScoreFactor f) => f.key == 'trend').earned,
+          20);
       expect(sell.score, greaterThan(buy.score));
     });
 
     test('volume points follow the configured multiplier', () {
       final List<double> closes = trendingCloses(60, driftPct: 0.1);
-      final List<double> volumes = List<double>.filled(59, 1000000, growable: true)
-        ..add(1000000 * 1.6);
+      final List<double> volumes =
+          List<double>.filled(59, 1000000, growable: true)..add(1000000 * 1.6);
       final IndicatorSnapshot snapshot = IndicatorCalculator.snapshot(
         candles: candlesFromCloses(closes, volumes: volumes),
         benchmarkCandles: _benchmark(),
@@ -75,9 +77,81 @@ void main() {
         direction: ScanDirection.buy,
       );
       expect(
-        evaluation.factors.firstWhere((ScoreFactor f) => f.key == 'volume').earned,
-        15,
+        evaluation.factors
+            .firstWhere((ScoreFactor f) => f.key == 'volume')
+            .earned,
+        12,
       );
+    });
+
+    test('setup quality rewards a tight base and penalises a chased entry', () {
+      IndicatorSnapshot qualitySnapshot({
+        required double contraction,
+        required double compression,
+        required double baseVolume,
+        required double closeLocation,
+        required double levelExtension,
+        required double emaDistance,
+      }) =>
+          IndicatorSnapshot(
+            close: 100,
+            previousClose: 99,
+            lastTimestamp: DateTime(2026, 11, 25),
+            candleCount: 260,
+            atr: 2,
+            atrContraction: contraction,
+            rangeCompression: compression,
+            baseVolumeRatio: baseVolume,
+            closeLocationValue: closeLocation,
+            extensionAboveTrigger: levelExtension,
+            extensionBelowTrigger: -levelExtension,
+            distanceFromEmaShortPct: emaDistance,
+          );
+
+      ScoreFactor qualityOf(IndicatorSnapshot snapshot) =>
+          ScoreCalculator.evaluate(
+            snapshot: snapshot,
+            settings: settings,
+            direction: ScanDirection.buy,
+          ).factors.firstWhere((ScoreFactor f) => f.key == 'setup_quality');
+
+      final ScoreFactor tight = qualityOf(qualitySnapshot(
+        contraction: 0.60,
+        compression: 0.50,
+        baseVolume: 0.70,
+        closeLocation: 0.90,
+        levelExtension: 1.0,
+        emaDistance: 2.0,
+      ));
+      expect(tight.max, 20);
+      expect(tight.earned, 20);
+      expect(tight.passed, isTrue);
+
+      final ScoreFactor chased = qualityOf(qualitySnapshot(
+        contraction: 1.20,
+        compression: 1.10,
+        baseVolume: 1.40,
+        closeLocation: 0.20,
+        levelExtension: 9.0,
+        emaDistance: 12.0,
+      ));
+      expect(chased.earned, 0);
+      expect(chased.passed, isFalse);
+
+      // Rebalancing kept the scale at 100 points.
+      final int available = ScoreCalculator.evaluate(
+        snapshot: qualitySnapshot(
+          contraction: 0.60,
+          compression: 0.50,
+          baseVolume: 0.70,
+          closeLocation: 0.90,
+          levelExtension: 1.0,
+          emaDistance: 2.0,
+        ),
+        settings: settings,
+        direction: ScanDirection.buy,
+      ).factors.fold<int>(0, (int sum, ScoreFactor f) => sum + f.max);
+      expect(available, 100, reason: 'factor maxima must still total 100');
     });
 
     test('a pullback without a breakout fails the breakout gate', () {
@@ -95,7 +169,7 @@ void main() {
       );
       final ScoreFactor breakout =
           evaluation.factors.firstWhere((ScoreFactor f) => f.key == 'breakout');
-      expect(breakout.earned, lessThan(20));
+      expect(breakout.earned, lessThan(15));
       expect(breakout.passed, isFalse);
       expect(evaluation.passesGates, isFalse);
     });
@@ -230,9 +304,11 @@ void main() {
         'breakout',
         'volume',
       ]) {
+        // The full 20+15+15+12 = 62 points available from these four blocks.
         final ScoreFactor factor =
             result.factors.firstWhere((ScoreFactor f) => f.key == key);
-        expect(factor.earned, factor.max, reason: '$key should be fully earned');
+        expect(factor.earned, factor.max,
+            reason: '$key should be fully earned');
       }
     });
 
@@ -242,13 +318,14 @@ void main() {
       final ScanResult result = const StockScanner().scan(
         stock: _stock,
         candles: candlesFromCloses(series.closes, volumes: series.volumes),
-        benchmarkCandles:
-            candlesFromCloses(decliningCloses(300, start: 20000, driftPct: 0.2)),
+        benchmarkCandles: candlesFromCloses(
+            decliningCloses(300, start: 20000, driftPct: 0.2)),
         settings: settings,
         now: _scanTime,
       );
       // The score decides the label; a failed filter is a visible warning.
-      expect(result.status,
+      expect(
+          result.status,
           result.score >= settings.minScore
               ? ScanStatus.candidate
               : ScanStatus.nearMiss);

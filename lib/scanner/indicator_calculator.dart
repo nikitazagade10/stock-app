@@ -59,6 +59,13 @@ class IndicatorSnapshot {
     this.recentHigh,
     this.rsShort,
     this.rsLong,
+    this.atrContraction,
+    this.rangeCompression,
+    this.baseVolumeRatio,
+    this.closeLocationValue,
+    this.extensionAboveTrigger,
+    this.extensionBelowTrigger,
+    this.distanceFromEmaShortPct,
     this.benchmarkBullish = false,
     this.benchmarkBearish = false,
   });
@@ -98,6 +105,33 @@ class IndicatorSnapshot {
   /// Return difference versus the benchmark, in percentage points.
   final double? rsShort;
   final double? rsLong;
+
+  /// ATR14 now divided by ATR14 about 40 sessions ago; below 1.0 means
+  /// volatility is contracting into the base.
+  final double? atrContraction;
+
+  /// Range width of the last 20 sessions divided by the last 60 sessions';
+  /// below 1.0 means the recent base is tighter than the preceding trend.
+  final double? rangeCompression;
+
+  /// 10-session average volume divided by the 50-session average; below 1.0 is
+  /// the volume dry-up that often precedes a real breakout.
+  final double? baseVolumeRatio;
+
+  /// Where the signal candle closed inside its own high-low range (0-1);
+  /// near 1.0 the bar closed on its high.
+  final double? closeLocationValue;
+
+  /// How far close is beyond the prior high, in percent (negative = still
+  /// below the breakout level).
+  final double? extensionAboveTrigger;
+
+  /// How far close is beyond the prior low, in percent (negative = still above
+  /// the breakdown level).
+  final double? extensionBelowTrigger;
+
+  /// Signed distance of close from the short EMA, in percent.
+  final double? distanceFromEmaShortPct;
 
   final bool benchmarkBullish;
   final bool benchmarkBearish;
@@ -352,8 +386,9 @@ class IndicatorCalculator {
         emaMedium[last] != null &&
         emaMedium[slopeIndex] != null &&
         emaMedium[slopeIndex]! != 0) {
-      mediumSlope =
-          (emaMedium[last]! - emaMedium[slopeIndex]!) / emaMedium[slopeIndex]! * 100;
+      mediumSlope = (emaMedium[last]! - emaMedium[slopeIndex]!) /
+          emaMedium[slopeIndex]! *
+          100;
     }
 
     final int window = settings.breakoutLookback;
@@ -373,6 +408,75 @@ class IndicatorCalculator {
         windowStart >= 0 ? highestBetween(highs, windowStart, last) : null;
     final double? priorLow =
         windowStart >= 0 ? lowestBetween(lows, windowStart, last) : null;
+
+    final double? atrValue = atr(candles, ScannerSettings.atrPeriod);
+
+    // ---- Setup-quality inputs --------------------------------------------
+    // ATR now against ATR about 40 sessions ago: below 1.0 is a contracting,
+    // coiling base rather than an expanding, post-run one.
+    double? atrContraction;
+    final int contractionIndex = last - 40;
+    if (atrValue != null && contractionIndex >= ScannerSettings.atrPeriod) {
+      final double? atrThen = atr(
+        candles.sublist(0, contractionIndex + 1),
+        ScannerSettings.atrPeriod,
+      );
+      if (atrThen != null && atrThen > 0) atrContraction = atrValue / atrThen;
+    }
+
+    // Width of the last 20 sessions relative to the last 60: a tight base
+    // travels a much smaller range than the trend that preceded it.
+    double? rangeCompression;
+    if (last - 60 >= 0 && closes[last] > 0) {
+      final double? high20 = highestBetween(highs, last - 20, last);
+      final double? low20 = lowestBetween(lows, last - 20, last);
+      final double? high60 = highestBetween(highs, last - 60, last);
+      final double? low60 = lowestBetween(lows, last - 60, last);
+      if (high20 != null && low20 != null && high60 != null && low60 != null) {
+        final double lastClose = closes[last];
+        final double width60 = (high60 - low60) / lastClose;
+        if (width60 > 0) {
+          rangeCompression = ((high20 - low20) / lastClose) / width60;
+        }
+      }
+    }
+
+    // 10-session average volume against the 50-session average.
+    double? baseVolumeRatio;
+    if (last - 50 >= 0) {
+      double sumShort = 0;
+      for (int i = last - 10; i < last; i++) {
+        sumShort += volumes[i];
+      }
+      double sumLong = 0;
+      for (int i = last - 50; i < last; i++) {
+        sumLong += volumes[i];
+      }
+      if (sumLong > 0) baseVolumeRatio = (sumShort / 10) / (sumLong / 50);
+    }
+
+    // Close location value of the signal candle.
+    final Candle signal = candles[last];
+    double? closeLocationValue;
+    final double barRange = signal.high - signal.low;
+    if (barRange > 0) {
+      closeLocationValue =
+          ((signal.close - signal.low) / barRange).clamp(0.0, 1.0).toDouble();
+    }
+
+    // Extension: how far price has already travelled past the trigger level
+    // and the short EMA, so chased entries can be penalised.
+    final double? extensionAboveTrigger = priorHigh != null && priorHigh > 0
+        ? (closes[last] - priorHigh) / priorHigh * 100
+        : null;
+    final double? extensionBelowTrigger = priorLow != null && priorLow > 0
+        ? (priorLow - closes[last]) / priorLow * 100
+        : null;
+    final double? emaShortValue = emaShort[last];
+    final double? distanceFromEmaShortPct =
+        emaShortValue != null && emaShortValue > 0
+            ? (closes[last] - emaShortValue) / emaShortValue * 100
+            : null;
 
     final List<double> benchmarkCloses =
         benchmarkCandles.map((Candle c) => c.close).toList(growable: false);
@@ -408,7 +512,7 @@ class IndicatorCalculator {
       rsi: rsiSeries[last],
       macd: macd(closes),
       adx: adx(candles, ScannerSettings.adxPeriod),
-      atr: atr(candles, ScannerSettings.atrPeriod),
+      atr: atrValue,
       averageVolume: averageVolume,
       relativeVolume: averageVolume != null && averageVolume > 0
           ? volumes[last] / averageVolume
@@ -424,7 +528,15 @@ class IndicatorCalculator {
       rsShort: stockShort != null && benchShort != null
           ? stockShort - benchShort
           : null,
-      rsLong: stockLong != null && benchLong != null ? stockLong - benchLong : null,
+      rsLong:
+          stockLong != null && benchLong != null ? stockLong - benchLong : null,
+      atrContraction: atrContraction,
+      rangeCompression: rangeCompression,
+      baseVolumeRatio: baseVolumeRatio,
+      closeLocationValue: closeLocationValue,
+      extensionAboveTrigger: extensionAboveTrigger,
+      extensionBelowTrigger: extensionBelowTrigger,
+      distanceFromEmaShortPct: distanceFromEmaShortPct,
       benchmarkBullish: benchmarkBullish,
       benchmarkBearish: benchmarkBearish,
     );
