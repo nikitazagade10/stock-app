@@ -65,7 +65,7 @@ class ScoreCalculator {
     final List<ScoreFactor> factors = <ScoreFactor>[];
     final List<String> failed = <String>[];
 
-    // ---- Trend (25) -------------------------------------------------------
+    // ---- Trend (20) -------------------------------------------------------
     final double? emaShort = snapshot.emaShort;
     final double? emaMedium = snapshot.emaMedium;
     final double? emaLong = snapshot.emaLong;
@@ -100,7 +100,7 @@ class ScoreCalculator {
           : 'Trend is not fully bearish: price must be below all three EMAs with a falling EMA${settings.emaMedium}.');
     }
 
-    // ---- Relative strength (20) ------------------------------------------
+    // ---- Relative strength (15) ------------------------------------------
     final double? rsShort = snapshot.rsShort;
     final double? rsLong = snapshot.rsLong;
     int rsPoints = 0;
@@ -123,7 +123,7 @@ class ScoreCalculator {
           : 'Stock is not underperforming Nifty over both lookbacks.');
     }
 
-    // ---- Breakout (20) ----------------------------------------------------
+    // ---- Breakout (15) ----------------------------------------------------
     final double? priorHigh = snapshot.priorHigh;
     final double? priorLow = snapshot.priorLow;
     final double level = isBuy ? (priorHigh ?? 0) : (priorLow ?? 0);
@@ -164,7 +164,7 @@ class ScoreCalculator {
           : 'No confirmed breakdown below the prior ${settings.breakoutLookback}-day low ${_price(level)}.');
     }
 
-    // ---- Volume (15) ------------------------------------------------------
+    // ---- Volume (12) ------------------------------------------------------
     final double? relVolume = snapshot.relativeVolume;
     int volumePoints = 0;
     if (relVolume != null) {
@@ -190,7 +190,7 @@ class ScoreCalculator {
           'Volume is below the ${settings.volumeMultiplier.toStringAsFixed(2)}x confirmation threshold.');
     }
 
-    // ---- Momentum (10) ----------------------------------------------------
+    // ---- Momentum (8) ----------------------------------------------------
     final double? rsiValue = snapshot.rsi;
     final MacdValues? macd = snapshot.macd;
     final AdxValues? adx = snapshot.adx;
