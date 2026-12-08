@@ -52,7 +52,11 @@ class Candle {
     final double? low = num_(3);
     final double? close = num_(4);
     final double volume = num_(5) ?? 0;
-    if (epoch == null || open == null || high == null || low == null || close == null) {
+    if (epoch == null ||
+        open == null ||
+        high == null ||
+        low == null ||
+        close == null) {
       return null;
     }
     return Candle(
@@ -81,7 +85,11 @@ class Candle {
     final double? low = (json['l'] as num?)?.toDouble();
     final double? close = (json['c'] as num?)?.toDouble();
     final int? time = (json['t'] as num?)?.toInt();
-    if (open == null || high == null || low == null || close == null || time == null) {
+    if (open == null ||
+        high == null ||
+        low == null ||
+        close == null ||
+        time == null) {
       return null;
     }
     return Candle(
@@ -99,7 +107,8 @@ class Candle {
   /// NSE sessions are defined in India Standard Time, so the day is derived in
   /// IST rather than in the device's timezone.
   DateTime get sessionDate {
-    final DateTime ist = timestamp.toUtc().add(const Duration(hours: 5, minutes: 30));
+    final DateTime ist =
+        timestamp.toUtc().add(const Duration(hours: 5, minutes: 30));
     return DateTime(ist.year, ist.month, ist.day);
   }
 

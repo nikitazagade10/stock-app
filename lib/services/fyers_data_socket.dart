@@ -56,7 +56,8 @@ class FyersDataSocket {
   final http.Client _client;
 
   static const String _socketUrl = 'wss://socket.fyers.in/hsm/v1-5/prod';
-  static const String _symbolTokenUrl = 'https://api-t1.fyers.in/data/symbol-token';
+  static const String _symbolTokenUrl =
+      'https://api-t1.fyers.in/data/symbol-token';
   static const String _indexMappingUrl =
       'https://public.fyers.in/sym_details/index_hsm_mapping.json';
   static const String _source = 'SwingScanner-1.0.0';
@@ -198,7 +199,8 @@ class FyersDataSocket {
   }
 
   Future<bool> _open() async {
-    final WebSocketChannel socket = WebSocketChannel.connect(Uri.parse(_socketUrl));
+    final WebSocketChannel socket =
+        WebSocketChannel.connect(Uri.parse(_socketUrl));
     await socket.ready.timeout(const Duration(seconds: 20));
     _channelRef = socket;
     _connected = true;
@@ -293,7 +295,8 @@ class FyersDataSocket {
     final int length = _u16(data, offset);
     offset += 2;
     if (offset + length > data.length) return;
-    final String status = String.fromCharCodes(data.sublist(offset, offset + length));
+    final String status =
+        String.fromCharCodes(data.sublist(offset, offset + length));
     offset += length;
     if (status == 'K') {
       _log('authenticated');
@@ -363,8 +366,8 @@ class FyersDataSocket {
     offset += 2;
     final int nameLength = data[offset++];
     if (offset + nameLength > data.length) return data.length;
-    final String topic = String.fromCharCodes(
-        data.sublist(offset, offset + nameLength));
+    final String topic =
+        String.fromCharCodes(data.sublist(offset, offset + nameLength));
     offset += nameLength;
 
     final bool isIndex = topic.startsWith('if');
@@ -397,7 +400,8 @@ class FyersDataSocket {
       if (offset + 1 > data.length) break;
       final int length = data[offset++];
       if (offset + length > data.length) break;
-      response[key] = String.fromCharCodes(data.sublist(offset, offset + length));
+      response[key] =
+          String.fromCharCodes(data.sublist(offset, offset + length));
       offset += length;
     }
 
@@ -613,8 +617,8 @@ class FyersDataSocket {
       if (segment == null) return;
 
       if (symbol.endsWith('-INDEX')) {
-        final String? exchangeToken = indexMapping[symbol] ??
-            _indexTokenFromSymbol(symbol);
+        final String? exchangeToken =
+            indexMapping[symbol] ?? _indexTokenFromSymbol(symbol);
         if (exchangeToken == null) return;
         result['if|$segment|$exchangeToken'] = symbol;
       } else {

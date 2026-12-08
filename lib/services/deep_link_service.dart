@@ -32,7 +32,9 @@ class AuthCallback {
 
     final String? error = read('error') ??
         read('error_description') ??
-        (read('status')?.toLowerCase() == 'error' ? read('message') ?? 'Unknown error' : null);
+        (read('status')?.toLowerCase() == 'error'
+            ? read('message') ?? 'Unknown error'
+            : null);
 
     return AuthCallback(
       code: read('auth_code') ?? read('code'),

@@ -64,10 +64,9 @@ class ScanRun {
       .toList()
     ..sort((ScanResult a, ScanResult b) => b.score.compareTo(a.score));
 
-  List<ScanResult> get nearMisses => results
-      .where((ScanResult r) => r.status == ScanStatus.nearMiss)
-      .toList()
-    ..sort((ScanResult a, ScanResult b) => b.score.compareTo(a.score));
+  List<ScanResult> get nearMisses =>
+      results.where((ScanResult r) => r.status == ScanStatus.nearMiss).toList()
+        ..sort((ScanResult a, ScanResult b) => b.score.compareTo(a.score));
 
   ScanResult? resultFor(String ticker) {
     for (final ScanResult result in results) {
@@ -101,8 +100,7 @@ class ScanRun {
       final dynamic results = decoded['results'];
       final dynamic errors = decoded['errors'];
       final dynamic status = decoded['marketStatus'];
-      final int? benchmark =
-          (decoded['benchmarkLastSession'] as num?)?.toInt();
+      final int? benchmark = (decoded['benchmarkLastSession'] as num?)?.toInt();
       final int? quotes = (decoded['quotesFetchedAt'] as num?)?.toInt();
       return ScanRun(
         results: results is List
@@ -122,11 +120,11 @@ class ScanRun {
         benchmarkLastSession: benchmark == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(benchmark),
-        quotesFetchedAt: quotes == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(quotes),
-        marketStatus:
-            status is Map<String, dynamic> ? MarketStatus.fromJson(status) : null,
+        quotesFetchedAt:
+            quotes == null ? null : DateTime.fromMillisecondsSinceEpoch(quotes),
+        marketStatus: status is Map<String, dynamic>
+            ? MarketStatus.fromJson(status)
+            : null,
       );
     } catch (_) {
       return null;
@@ -168,7 +166,8 @@ class MarketDataRepository {
   ///
   /// Every series also refreshes a compact chart copy, so the detail chart can
   /// be drawn later for an already-scored stock without another API call.
-  Future<({List<Candle> candles, bool fromCache, DateTime? fetchedAt})> candlesFor(
+  Future<({List<Candle> candles, bool fromCache, DateTime? fetchedAt})>
+      candlesFor(
     Stock stock, {
     bool forceRefresh = false,
   }) async {
@@ -199,7 +198,8 @@ class MarketDataRepository {
 
     try {
       final DateTime to = DateTime.now();
-      final DateTime from = to.subtract(const Duration(days: AppConfig.historyDays));
+      final DateTime from =
+          to.subtract(const Duration(days: AppConfig.historyDays));
       final List<Candle> candles =
           await _api.fetchDailyCandles(stock.ticker, from: from, to: to);
       if (candles.isNotEmpty) {
@@ -249,12 +249,10 @@ class MarketDataRepository {
     final Map<String, StockQuote> quotes = await _api.fetchQuotes(
       indices.map((MarketIndex i) => i.ticker).toList(),
     );
-    return indices
-        .map((MarketIndex index) {
-          final StockQuote? quote = quotes[index.ticker];
-          return quote == null ? index : index.withQuote(quote);
-        })
-        .toList();
+    return indices.map((MarketIndex index) {
+      final StockQuote? quote = quotes[index.ticker];
+      return quote == null ? index : index.withQuote(quote);
+    }).toList();
   }
 
   Future<MarketStatus?> fetchMarketStatus() async {
@@ -275,8 +273,7 @@ class MarketDataRepository {
     if (cleaned.isEmpty) {
       throw const FormatException('Enter a symbol, for example RELIANCE.');
     }
-    final String candidate =
-        cleaned.contains(':') ? cleaned : 'NSE:$cleaned';
+    final String candidate = cleaned.contains(':') ? cleaned : 'NSE:$cleaned';
     final String ticker = candidate.contains('-') ? candidate : '$candidate-EQ';
 
     Map<String, String> names = _storage.loadSymbolMaster();
@@ -327,10 +324,10 @@ class MarketDataRepository {
         contains.add(Stock(ticker: ticker, name: entry.value));
       }
     }
-    prefix.sort((Stock a, Stock b) =>
-        a.displaySymbol.compareTo(b.displaySymbol));
-    contains.sort((Stock a, Stock b) =>
-        a.displaySymbol.compareTo(b.displaySymbol));
+    prefix
+        .sort((Stock a, Stock b) => a.displaySymbol.compareTo(b.displaySymbol));
+    contains
+        .sort((Stock a, Stock b) => a.displaySymbol.compareTo(b.displaySymbol));
     return <Stock>[...prefix, ...contains].take(limit).toList();
   }
 
@@ -346,8 +343,8 @@ class MarketDataRepository {
 
     Map<String, StockQuote> quotes;
     try {
-      quotes = await _api.fetchQuotes(
-          all.map((Stock s) => s.ticker).toList(growable: false));
+      quotes = await _api
+          .fetchQuotes(all.map((Stock s) => s.ticker).toList(growable: false));
     } on FyersApiException {
       // No ranking available: stay bounded rather than scanning every symbol.
       return all.take(limit).toList();
@@ -356,9 +353,8 @@ class MarketDataRepository {
     final List<Stock> ranked = all
         .where((Stock s) => (quotes[s.ticker]?.volume ?? 0) > 0)
         .toList()
-      ..sort((Stock a, Stock b) => quotes[b.ticker]!
-          .volume
-          .compareTo(quotes[a.ticker]!.volume));
+      ..sort((Stock a, Stock b) =>
+          quotes[b.ticker]!.volume.compareTo(quotes[a.ticker]!.volume));
     if (ranked.isEmpty) return all.take(limit).toList();
     return ranked.take(limit).toList();
   }
@@ -377,8 +373,8 @@ class MarketDataRepository {
       if (entry.value.toUpperCase().contains('ETF')) continue;
       symbols.add(Stock(ticker: ticker, name: entry.value));
     }
-    symbols.sort((Stock a, Stock b) =>
-        a.displaySymbol.compareTo(b.displaySymbol));
+    symbols
+        .sort((Stock a, Stock b) => a.displaySymbol.compareTo(b.displaySymbol));
     return symbols;
   }
 
@@ -394,7 +390,11 @@ class MarketDataRepository {
     bool forceRefresh = false,
   }) async {
     if (stocks.isEmpty) {
-      return (results: const <ScanResult>[], trendLabel: '', benchmarkSession: null);
+      return (
+        results: const <ScanResult>[],
+        trendLabel: '',
+        benchmarkSession: null
+      );
     }
     final List<Candle> benchmark =
         await _candlesForBenchmark(forceRefresh: forceRefresh);
@@ -413,8 +413,11 @@ class MarketDataRepository {
     for (final Stock stock in stocks) {
       await _pace();
       try {
-        final ({List<Candle> candles, bool fromCache, DateTime? fetchedAt}) data =
-            await candlesFor(stock, forceRefresh: forceRefresh);
+        final ({
+          List<Candle> candles,
+          bool fromCache,
+          DateTime? fetchedAt
+        }) data = await candlesFor(stock, forceRefresh: forceRefresh);
         results.add(_scanner.scan(
           stock: stock,
           candles: data.candles,
@@ -498,8 +501,10 @@ class MarketDataRepository {
     }
     final List<Stock> ordered = stocks.values.toList();
 
-    final List<Candle> benchmark = await _candlesForBenchmark(forceRefresh: forceRefresh);
-    final (String trendLabel, DateTime? benchmarkSession) = _marketTrend(benchmark, settings);
+    final List<Candle> benchmark =
+        await _candlesForBenchmark(forceRefresh: forceRefresh);
+    final (String trendLabel, DateTime? benchmarkSession) =
+        _marketTrend(benchmark, settings);
 
     Map<String, StockQuote> quotes = <String, StockQuote>{};
     DateTime? quotesFetchedAt;
@@ -529,8 +534,11 @@ class MarketDataRepository {
       ));
       try {
         await _pace();
-        final ({List<Candle> candles, bool fromCache, DateTime? fetchedAt}) data =
-            await candlesFor(stock, forceRefresh: forceRefresh);
+        final ({
+          List<Candle> candles,
+          bool fromCache,
+          DateTime? fetchedAt
+        }) data = await candlesFor(stock, forceRefresh: forceRefresh);
         results.add(_scanner.scan(
           stock: stock,
           candles: data.candles,
@@ -554,7 +562,8 @@ class MarketDataRepository {
       // Stay polite with the FYERS data rate limits between symbols.
       await _pace();
     }
-    onProgress?.call(ScanProgress(completed: ordered.length, total: ordered.length));
+    onProgress
+        ?.call(ScanProgress(completed: ordered.length, total: ordered.length));
 
     results.sort((ScanResult a, ScanResult b) {
       if (a.isStrong != b.isStrong) return a.isStrong ? -1 : 1;
@@ -589,7 +598,8 @@ class MarketDataRepository {
         message.toLowerCase().contains('invalid symbol provided');
   }
 
-  Future<List<Candle>> _candlesForBenchmark({required bool forceRefresh}) async {
+  Future<List<Candle>> _candlesForBenchmark(
+      {required bool forceRefresh}) async {
     final Stock benchmark = Stock.fromTicker(AppConfig.niftySymbol,
         name: AppConfig.niftyDisplayName);
     try {

@@ -112,99 +112,100 @@ class _SectorStocksScreenState extends State<SectorStocksScreen> {
         ),
       ),
       body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          children: <Widget>[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            '${bullish ? 'Bullish' : 'Bearish'} stocks in '
-                            '${widget.sector.name}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.ink,
-                            ),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: <Widget>[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '${bullish ? 'Bullish' : 'Bearish'} stocks in '
+                          '${widget.sector.name}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.ink,
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            picks.isEmpty
-                                ? 'No stock in this sector is moving '
-                                    '${bullish ? 'up' : 'down'} right now.'
-                                : 'Top ${picks.length} names, '
-                                    '${bullish ? 'up' : 'down'} today.',
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.35,
-                              color: AppColors.muted,
-                            ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          picks.isEmpty
+                              ? 'No stock in this sector is moving '
+                                  '${bullish ? 'up' : 'down'} right now.'
+                              : 'Top ${picks.length} names, '
+                                  '${bullish ? 'up' : 'down'} today.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            height: 1.35,
+                            color: AppColors.muted,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    SignalPill(
-                      label: bullish ? 'BULLISH' : 'BEARISH',
-                      color: tone,
-                      background: soft,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_loading && picks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(top: 40),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (picks.isEmpty)
-              StatusView(
-                icon: Icons.query_stats,
-                title: 'No matching stocks',
-                message: 'Could not load quotes for this sector yet. Pull down to '
-                    'retry, or check the data connection on the Dashboard.',
-                action: OutlinedButton(
-                  onPressed: () => _load(force: true),
-                  child: const Text('Retry'),
-                ),
-              )
-            else
-              ...picks.map(
-                (_Pick pick) => Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: _SectorStockTile(
-                    pick: pick,
-                    tone: tone,
-                    onTap: pick.result == null
-                        ? null
-                        : () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    StockDetailScreen(result: pick.result!),
-                              ),
-                            ),
                   ),
-                ),
-              ),
-            const SizedBox(height: 12),
-            Text(
-              'First ${widget.limit} ${bullish ? 'bullish' : 'bearish'} names of '
-              'this sector. Sector membership is a fixed list; scored stocks also '
-              'show their technical score. Not investment advice.',
-              style: TextStyle(
-                fontSize: 10.5,
-                height: 1.4,
-                color: AppColors.muted,
+                  const SizedBox(width: 10),
+                  SignalPill(
+                    label: bullish ? 'BULLISH' : 'BEARISH',
+                    color: tone,
+                    background: soft,
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+          if (_loading && picks.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 40),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (picks.isEmpty)
+            StatusView(
+              icon: Icons.query_stats,
+              title: 'No matching stocks',
+              message:
+                  'Could not load quotes for this sector yet. Pull down to '
+                  'retry, or check the data connection on the Dashboard.',
+              action: OutlinedButton(
+                onPressed: () => _load(force: true),
+                child: const Text('Retry'),
+              ),
+            )
+          else
+            ...picks.map(
+              (_Pick pick) => Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: _SectorStockTile(
+                  pick: pick,
+                  tone: tone,
+                  onTap: pick.result == null
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  StockDetailScreen(result: pick.result!),
+                            ),
+                          ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Text(
+            'First ${widget.limit} ${bullish ? 'bullish' : 'bearish'} names of '
+            'this sector. Sector membership is a fixed list; scored stocks also '
+            'show their technical score. Not investment advice.',
+            style: TextStyle(
+              fontSize: 10.5,
+              height: 1.4,
+              color: AppColors.muted,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -338,9 +339,7 @@ class _SectorStockTile extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    result == null
-                        ? 'Quote only'
-                        : 'Score ${result.score}',
+                    result == null ? 'Quote only' : 'Score ${result.score}',
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w600,

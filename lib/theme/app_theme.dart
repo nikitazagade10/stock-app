@@ -77,7 +77,8 @@ class AppTheme {
         seedColor: AppColors.accent,
         brightness: brightness,
       ).copyWith(
-        primary: brightness == Brightness.dark ? AppColors.accent : AppColors.navy,
+        primary:
+            brightness == Brightness.dark ? AppColors.accent : AppColors.navy,
         secondary: AppColors.accent,
         surface: AppColors.surface,
         onSurface: AppColors.ink,

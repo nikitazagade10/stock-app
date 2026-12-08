@@ -29,7 +29,8 @@ class Stock {
 
   factory Stock.fromTicker(String ticker, {String? name}) {
     final String trimmed = ticker.trim().toUpperCase();
-    final String withExchange = trimmed.contains(':') ? trimmed : 'NSE:$trimmed';
+    final String withExchange =
+        trimmed.contains(':') ? trimmed : 'NSE:$trimmed';
     final int dash = withExchange.lastIndexOf('-');
     final String series = dash > 0 ? withExchange.substring(dash + 1) : '';
     return Stock(

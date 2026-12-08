@@ -25,8 +25,7 @@ void main() {
     _result('RELIANCE', ScanDirection.buy, 99),
   ];
 
-  test('a bullish sector lists only its bullish stocks, best score first',
-      () {
+  test('a bullish sector lists only its bullish stocks, best score first', () {
     final List<ScanResult> stocks = sectorStocks(
       results: scanned,
       sectorTicker: it,

@@ -18,8 +18,7 @@ List<Candle> candlesFromCloses(
   return List<Candle>.generate(count, (int i) {
     final double close = closes[i];
     final double open = i == 0 ? close * 0.998 : closes[i - 1];
-    final double high =
-        math.max(open, close) * (1 + rangePct / 200);
+    final double high = math.max(open, close) * (1 + rangePct / 200);
     final double low = math.min(open, close) * (1 - rangePct / 200);
     return Candle(
       timestamp: end.subtract(Duration(days: count - 1 - i)),

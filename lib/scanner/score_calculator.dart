@@ -1,6 +1,7 @@
 import '../models/scan_result.dart';
 import '../models/scanner_settings.dart';
 import 'indicator_calculator.dart';
+import 'score_weights.dart';
 
 /// Score plus the setup it produced, for one direction.
 class ScoreEvaluation {
@@ -29,6 +30,10 @@ class ScoreEvaluation {
 }
 
 /// Transparent 100-point technical score.
+///
+/// The point ceilings live in [ScoreWeights]: the default profile is the live
+/// rebalanced scale and [ScoreWeights.legacy] reproduces the pre-rebalance one,
+/// so a backtest can compare both on identical candles.
 ///
 /// | Factor | Max | Points |
 /// | --- | --- | --- |
@@ -60,6 +65,7 @@ class ScoreCalculator {
     required IndicatorSnapshot snapshot,
     required ScannerSettings settings,
     required ScanDirection direction,
+    ScoreWeights weights = const ScoreWeights(),
   }) {
     final bool isBuy = direction == ScanDirection.buy;
     final List<ScoreFactor> factors = <ScoreFactor>[];
@@ -80,21 +86,21 @@ class ScoreCalculator {
     final bool slopeOk = slope != null && (isBuy ? slope > 0 : slope < 0);
 
     int trendPoints = 0;
-    if (aboveShort) trendPoints += 6;
-    if (aboveMedium) trendPoints += 5;
-    if (aboveLong) trendPoints += 5;
-    if (slopeOk) trendPoints += 4;
+    if (aboveShort) trendPoints += weights.trendEmaShort;
+    if (aboveMedium) trendPoints += weights.trendEmaMedium;
+    if (aboveLong) trendPoints += weights.trendEmaLong;
+    if (slopeOk) trendPoints += weights.trendSlope;
 
     factors.add(ScoreFactor(
       key: 'trend',
       label: 'Trend (EMA stack)',
       earned: trendPoints,
-      max: 20,
-      passed: trendPoints == 20,
+      max: weights.trendMax,
+      passed: trendPoints == weights.trendMax,
       note: _trendNote(snapshot, settings, isBuy, aboveShort, aboveMedium,
           aboveLong, slopeOk),
     ));
-    if (trendPoints < 20) {
+    if (trendPoints < weights.trendMax) {
       failed.add(isBuy
           ? 'Trend is not fully bullish: price must be above all three EMAs with a rising EMA${settings.emaMedium}.'
           : 'Trend is not fully bearish: price must be below all three EMAs with a falling EMA${settings.emaMedium}.');
@@ -104,20 +110,24 @@ class ScoreCalculator {
     final double? rsShort = snapshot.rsShort;
     final double? rsLong = snapshot.rsLong;
     int rsPoints = 0;
-    if (rsShort != null && (isBuy ? rsShort > 0 : rsShort < 0)) rsPoints += 8;
-    if (rsLong != null && (isBuy ? rsLong > 0 : rsLong < 0)) rsPoints += 7;
+    if (rsShort != null && (isBuy ? rsShort > 0 : rsShort < 0)) {
+      rsPoints += weights.rsShort;
+    }
+    if (rsLong != null && (isBuy ? rsLong > 0 : rsLong < 0)) {
+      rsPoints += weights.rsLong;
+    }
     factors.add(ScoreFactor(
       key: 'relative_strength',
       label: 'Relative strength vs Nifty',
       earned: rsPoints,
-      max: 15,
-      passed: rsPoints == 15,
+      max: weights.relativeStrengthMax,
+      passed: rsPoints == weights.relativeStrengthMax,
       note: rsShort == null || rsLong == null
           ? 'Not enough benchmark history'
           : '${_signed(rsShort)} pts over ${settings.rsShortLookback}d, '
               '${_signed(rsLong)} pts over ${settings.rsLongLookback}d',
     ));
-    if (rsPoints < 15) {
+    if (rsPoints < weights.relativeStrengthMax) {
       failed.add(isBuy
           ? 'Stock is not outperforming Nifty over both lookbacks.'
           : 'Stock is not underperforming Nifty over both lookbacks.');
@@ -132,17 +142,17 @@ class ScoreCalculator {
     if (priorHigh != null && priorLow != null) {
       if (isBuy) {
         if (snapshot.close > priorHigh) {
-          breakoutPoints = 15;
+          breakoutPoints = weights.breakoutConfirmed;
           breakoutConfirmed = true;
         } else if (snapshot.close >= priorHigh * 0.995) {
-          breakoutPoints = 9;
+          breakoutPoints = weights.breakoutNear;
         }
       } else {
         if (snapshot.close < priorLow) {
-          breakoutPoints = 15;
+          breakoutPoints = weights.breakoutConfirmed;
           breakoutConfirmed = true;
         } else if (snapshot.close <= priorLow * 1.005) {
-          breakoutPoints = 9;
+          breakoutPoints = weights.breakoutNear;
         }
       }
     }
@@ -150,7 +160,7 @@ class ScoreCalculator {
       key: 'breakout',
       label: 'Breakout / breakdown',
       earned: breakoutPoints,
-      max: 15,
+      max: weights.breakoutMax,
       passed: breakoutConfirmed,
       note: priorHigh == null || priorLow == null
           ? 'Not enough history for the breakout window'
@@ -169,23 +179,23 @@ class ScoreCalculator {
     int volumePoints = 0;
     if (relVolume != null) {
       if (relVolume >= settings.volumeMultiplier) {
-        volumePoints = 12;
+        volumePoints = weights.volumeConfirmed;
       } else if (relVolume >= 1.0) {
-        volumePoints = 6;
+        volumePoints = weights.volumeAverage;
       }
     }
     factors.add(ScoreFactor(
       key: 'volume',
       label: 'Volume confirmation',
       earned: volumePoints,
-      max: 12,
-      passed: volumePoints == 12,
+      max: weights.volumeMax,
+      passed: volumePoints == weights.volumeMax,
       note: relVolume == null
           ? 'No 20-day volume average available'
           : '${relVolume.toStringAsFixed(2)}x the 20-day average '
               '(needs ${settings.volumeMultiplier.toStringAsFixed(2)}x)',
     ));
-    if (volumePoints < 12) {
+    if (volumePoints < weights.volumeMax) {
       failed.add(
           'Volume is below the ${settings.volumeMultiplier.toStringAsFixed(2)}x confirmation threshold.');
     }
@@ -205,14 +215,14 @@ class ScoreCalculator {
     final bool adxOk = adx != null && adx.adx >= settings.adxThreshold;
 
     int momentumPoints = 0;
-    if (rsiOk) momentumPoints += 3;
-    if (macdOk) momentumPoints += 3;
-    if (adxOk) momentumPoints += 2;
+    if (rsiOk) momentumPoints += weights.momentumRsi;
+    if (macdOk) momentumPoints += weights.momentumMacd;
+    if (adxOk) momentumPoints += weights.momentumAdx;
     factors.add(ScoreFactor(
       key: 'momentum',
       label: 'Momentum (RSI/MACD/ADX)',
       earned: momentumPoints,
-      max: 8,
+      max: weights.momentumMax,
       passed: rsiOk && adxOk,
       note: rsiValue == null || macd == null || adx == null
           ? 'Momentum indicators not ready'
@@ -248,85 +258,88 @@ class ScoreCalculator {
     int contractionPoints = 0;
     if (contraction != null) {
       if (contraction <= 0.70) {
-        contractionPoints += 4;
+        contractionPoints += weights.qualityContractionAtr;
       } else if (contraction <= 0.85) {
-        contractionPoints += 2;
+        contractionPoints += weights.qualityContractionAtr ~/ 2;
       }
     }
     if (compression != null) {
       if (compression <= 0.60) {
-        contractionPoints += 4;
+        contractionPoints += weights.qualityContractionRange;
       } else if (compression <= 0.80) {
-        contractionPoints += 2;
+        contractionPoints += weights.qualityContractionRange ~/ 2;
       }
     }
 
     int accumulationPoints = 0;
     if (baseVolume != null) {
       if (baseVolume <= 0.80) {
-        accumulationPoints += 3;
+        accumulationPoints += weights.qualityVolumeDryUp;
       } else if (baseVolume <= 1.00) {
-        accumulationPoints += 1;
+        accumulationPoints += weights.qualityVolumeDryUp ~/ 2;
       }
     }
     if (closeLocation != null) {
       final double closeQuality = isBuy ? closeLocation : 1 - closeLocation;
       if (closeQuality >= 0.60) {
-        accumulationPoints += 3;
+        accumulationPoints += weights.qualityCloseLocation;
       } else if (closeQuality >= 0.45) {
-        accumulationPoints += 1;
+        accumulationPoints += weights.qualityCloseLocation ~/ 2;
       }
     }
 
     int extensionPoints = 0;
     if (levelExtension != null) {
       if (levelExtension <= 3.0 && levelExtension >= -8.0) {
-        extensionPoints += 3;
+        extensionPoints += weights.qualityExtensionLevel;
       } else if (levelExtension > 3.0 && levelExtension <= 6.0) {
-        extensionPoints += 1;
+        extensionPoints += weights.qualityExtensionLevel ~/ 2;
       }
     }
     if (emaExtension != null) {
       if (emaExtension <= 5.0) {
-        extensionPoints += 3;
+        extensionPoints += weights.qualityExtensionEma;
       } else if (emaExtension <= 8.0) {
-        extensionPoints += 1;
+        extensionPoints += weights.qualityExtensionEma ~/ 2;
       }
     }
 
     final int qualityPoints =
         contractionPoints + accumulationPoints + extensionPoints;
-    factors.add(ScoreFactor(
-      key: 'setup_quality',
-      label: 'Setup quality (base, volume, extension)',
-      earned: qualityPoints,
-      max: 20,
-      passed: qualityPoints == 20,
-      note: 'ATR ${_ratio(contraction)}x of 40d ago, '
-          'range ${_ratio(compression)}x of 60d; '
-          'base volume ${_ratio(baseVolume)}x of 50d avg, '
-          'close at ${_percent(closeLocation)} of bar range; '
-          '${_signedPct(levelExtension)} beyond the trigger, '
-          '${_signedPct(emaExtension)} from EMA${settings.emaShort}.',
-    ));
+    // The legacy profile has no setup-quality block at all.
+    if (weights.hasSetupQuality) {
+      factors.add(ScoreFactor(
+        key: 'setup_quality',
+        label: 'Setup quality (base, volume, extension)',
+        earned: qualityPoints,
+        max: weights.qualityMax,
+        passed: qualityPoints == weights.qualityMax,
+        note: 'ATR ${_ratio(contraction)}x of 40d ago, '
+            'range ${_ratio(compression)}x of 60d; '
+            'base volume ${_ratio(baseVolume)}x of 50d avg, '
+            'close at ${_percent(closeLocation)} of bar range; '
+            '${_signedPct(levelExtension)} beyond the trigger, '
+            '${_signedPct(emaExtension)} from EMA${settings.emaShort}.',
+      ));
+    }
 
     // ---- Risk / reward (10) ----------------------------------------------
     final TradeSetup? setup = buildSetup(snapshot, settings, direction);
     int rrPoints = 0;
     if (setup != null) {
       if (setup.rewardRisk >= settings.minRewardRisk * 1.5) {
-        rrPoints = 10;
+        rrPoints = weights.rewardRiskStrong;
       } else if (setup.rewardRisk >= settings.minRewardRisk) {
-        rrPoints = 7;
+        rrPoints = weights.rewardRiskMinimum;
       } else if (setup.rewardRisk > 0) {
-        rrPoints = 3;
+        rrPoints = weights.rewardRiskAny;
       }
     }
     factors.add(ScoreFactor(
       key: 'risk_reward',
       label: 'Reward-to-risk',
       earned: rrPoints,
-      max: 10,
+      max: weights.rewardRiskMax,
       passed: setup != null && setup.rewardRisk >= settings.minRewardRisk,
       note: setup == null
           ? 'No sensible stop/target for this setup'

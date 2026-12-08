@@ -152,7 +152,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _save() async {
     final List<String> parseErrors = <String>[];
     final int? rsiPeriod = _int(_rsiPeriod);
-    if (rsiPeriod == null) parseErrors.add('RSI period must be a whole number.');
+    if (rsiPeriod == null) {
+      parseErrors.add('RSI period must be a whole number.');
+    }
     final double? rsiMin = _double(_rsiMin);
     if (rsiMin == null) parseErrors.add('RSI minimum must be a number.');
     final double? rsiMax = _double(_rsiMax);
@@ -160,31 +162,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final int? emaShort = _int(_emaShort);
     if (emaShort == null) parseErrors.add('Short EMA must be a whole number.');
     final int? emaMedium = _int(_emaMedium);
-    if (emaMedium == null) parseErrors.add('Medium EMA must be a whole number.');
+    if (emaMedium == null) {
+      parseErrors.add('Medium EMA must be a whole number.');
+    }
     final int? emaLong = _int(_emaLong);
     if (emaLong == null) parseErrors.add('Long EMA must be a whole number.');
     final int? rsShort = _int(_rsShort);
     if (rsShort == null) {
-      parseErrors.add('Short relative-strength lookback must be a whole number.');
+      parseErrors
+          .add('Short relative-strength lookback must be a whole number.');
     }
     final int? rsLong = _int(_rsLong);
     if (rsLong == null) {
-      parseErrors.add('Long relative-strength lookback must be a whole number.');
+      parseErrors
+          .add('Long relative-strength lookback must be a whole number.');
     }
     final int? breakout = _int(_breakout);
     if (breakout == null) {
       parseErrors.add('Breakout lookback must be a whole number.');
     }
     final double? multiplier = _double(_volumeMultiplier);
-    if (multiplier == null) parseErrors.add('Volume multiplier must be a number.');
+    if (multiplier == null) {
+      parseErrors.add('Volume multiplier must be a number.');
+    }
     final double? adx = _double(_adx);
-    if (adx == null) parseErrors.add('ADX threshold must be a number.');
+    if (adx == null) {
+      parseErrors.add('ADX threshold must be a number.');
+    }
     final int? minScore = _int(_minScore);
-    if (minScore == null) parseErrors.add('Minimum score must be a whole number.');
+    if (minScore == null) {
+      parseErrors.add('Minimum score must be a whole number.');
+    }
     final double? minRr = _double(_minRewardRisk);
-    if (minRr == null) parseErrors.add('Minimum reward-to-risk must be a number.');
+    if (minRr == null) {
+      parseErrors.add('Minimum reward-to-risk must be a number.');
+    }
     final int? staleDays = _int(_maxStaleDays);
-    if (staleDays == null) parseErrors.add('Stale-data limit must be a whole number.');
+    if (staleDays == null) {
+      parseErrors.add('Stale-data limit must be a whole number.');
+    }
 
     if (parseErrors.isNotEmpty) {
       setState(() => _errors = parseErrors);
@@ -310,7 +326,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _copyRedirectUrl() async {
-    await Clipboard.setData(const ClipboardData(text: AppConfig.fyersRedirectUrl));
+    await Clipboard.setData(
+        const ClipboardData(text: AppConfig.fyersRedirectUrl));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -409,8 +426,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: StatusPill(
               label: state.isConnected ? 'Connected' : 'Not connected',
               color: state.isConnected ? AppColors.bullish : AppColors.bearish,
-              background:
-                  state.isConnected ? AppColors.bullishSoft : AppColors.bearishSoft,
+              background: state.isConnected
+                  ? AppColors.bullishSoft
+                  : AppColors.bearishSoft,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -465,7 +483,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: FilledButton.icon(
                         onPressed: state.isConnected ? null : _connect,
                         icon: const Icon(Icons.login, size: 18),
-                        label: Text(state.isConnected ? 'Connected' : 'Connect FYERS'),
+                        label: Text(
+                            state.isConnected ? 'Connected' : 'Connect FYERS'),
                       ),
                     ),
                     if (state.isConnected) ...<Widget>[
@@ -503,7 +522,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.bullish.withValues(alpha: 0.9),
+                                  color:
+                                      AppColors.bullish.withValues(alpha: 0.9),
                                 ),
                               ),
                             ),
@@ -542,7 +562,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Text(
                   'Access tokens expire daily at 06:30 IST. No order permission is '
                   'requested and no order endpoint exists in this app.',
-                  style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
+                  style: TextStyle(
+                      fontSize: 11, color: AppColors.muted, height: 1.4),
                 ),
               ],
             ),
@@ -626,19 +647,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: <Widget>[
                     Expanded(
                       child: FilledButton(
-                        onPressed: _savingCredentials || AppConfig.usesBackendAuth
-                            ? null
-                            : _saveCredentials,
+                        onPressed:
+                            _savingCredentials || AppConfig.usesBackendAuth
+                                ? null
+                                : _saveCredentials,
                         child: Text(
                             _savingCredentials ? 'Saving…' : 'Save Secret ID'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(
-                      onPressed:
-                          AppConfig.secretFromSettings || AppConfig.clientIdFromSettings
-                              ? _removeCredentials
-                              : null,
+                      onPressed: AppConfig.secretFromSettings ||
+                              AppConfig.clientIdFromSettings
+                          ? _removeCredentials
+                          : null,
                       child: const Text('Remove'),
                     ),
                   ],
@@ -649,7 +671,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 12),
           SectionCard(
             title: 'Appearance',
-            subtitle: 'System follows the phone. Saved with the other settings.',
+            subtitle:
+                'System follows the phone. Saved with the other settings.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -686,12 +709,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                _NumberField(label: 'RSI period', controller: _rsiPeriod, integer: true),
+                _NumberField(
+                    label: 'RSI period', controller: _rsiPeriod, integer: true),
                 _NumberField(label: 'RSI minimum', controller: _rsiMin),
                 _NumberField(label: 'RSI maximum', controller: _rsiMax),
-                _NumberField(label: 'Short EMA', controller: _emaShort, integer: true),
-                _NumberField(label: 'Medium EMA', controller: _emaMedium, integer: true),
-                _NumberField(label: 'Long EMA', controller: _emaLong, integer: true),
+                _NumberField(
+                    label: 'Short EMA', controller: _emaShort, integer: true),
+                _NumberField(
+                    label: 'Medium EMA', controller: _emaMedium, integer: true),
+                _NumberField(
+                    label: 'Long EMA', controller: _emaLong, integer: true),
                 _NumberField(
                   label: 'Relative strength short lookback (sessions)',
                   controller: _rsShort,
@@ -712,8 +739,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   controller: _volumeMultiplier,
                 ),
                 _NumberField(label: 'ADX threshold', controller: _adx),
-                _NumberField(label: 'Minimum score (0-100)', controller: _minScore, integer: true),
-                _NumberField(label: 'Minimum reward-to-risk', controller: _minRewardRisk),
+                _NumberField(
+                    label: 'Minimum score (0-100)',
+                    controller: _minScore,
+                    integer: true),
+                _NumberField(
+                    label: 'Minimum reward-to-risk',
+                    controller: _minRewardRisk),
                 _NumberField(
                   label: 'Stale-data limit (calendar days)',
                   controller: _maxStaleDays,
@@ -723,7 +755,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: AppColors.accent,
                   value: _marketFilter,
-                  onChanged: (bool value) => setState(() => _marketFilter = value),
+                  onChanged: (bool value) =>
+                      setState(() => _marketFilter = value),
                   title: Text(
                     'Market (Nifty 50) trend filter',
                     style: TextStyle(fontSize: 13, color: AppColors.ink),
@@ -787,8 +820,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _load(appState.settings);
                         setState(() => _errors = <String>[]);
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                              content: Text('Defaults restored.')),
+                          const SnackBar(content: Text('Defaults restored.')),
                         );
                       },
                       child: const Text('Restore defaults'),
@@ -831,8 +863,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () =>
-                            context.read<AppState>().clearCaches(),
+                        onPressed: () => context.read<AppState>().clearCaches(),
                         icon: const Icon(Icons.delete_outline, size: 18),
                         label: const Text('Clear cache'),
                       ),

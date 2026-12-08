@@ -85,7 +85,8 @@ void main() {
   group('Percent change', () {
     test('computes the return over the lookback', () {
       final List<double> closes = <double>[100, 90, 105, 110];
-      expect(IndicatorCalculator.percentChange(closes, 2), closeTo(22.2222, 0.001));
+      expect(IndicatorCalculator.percentChange(closes, 2),
+          closeTo(22.2222, 0.001));
       expect(IndicatorCalculator.percentChange(closes, 10), isNull);
     });
   });
@@ -93,13 +94,33 @@ void main() {
   group('Breakout window', () {
     test('excludes the signal candle when computing prior extremes', () {
       final List<Candle> candles = candlesFromCloses(<double>[
-        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-        27, 28, 29, 30, 31,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
       ]);
       // Prior 5 candles before the last one: closes 26..30.
       final List<double> highs = candles.map((Candle c) => c.high).toList();
-      final double? priorHigh =
-          IndicatorCalculator.highestBetween(highs, highs.length - 6, highs.length - 1);
+      final double? priorHigh = IndicatorCalculator.highestBetween(
+          highs, highs.length - 6, highs.length - 1);
       expect(priorHigh, lessThan(candles.last.high));
     });
   });

@@ -52,13 +52,13 @@ class FyersMarketDataService {
   static const Duration _timeout = Duration(seconds: 25);
 
   /// Matches a FYERS symbol such as `NSE:RELIANCE-EQ`.
-  static final RegExp _symbolPattern =
-      RegExp(r'^[A-Z0-9&]+:[A-Z0-9&\-]+$');
+  static final RegExp _symbolPattern = RegExp(r'^[A-Z0-9&]+:[A-Z0-9&\-]+$');
 
   Future<Map<String, String>> _authHeaders() async {
     final String? token = await _tokenProvider?.call();
     if (token == null || token.isEmpty) {
-      throw FyersApiException('Not connected to FYERS. Add an access token first.',
+      throw FyersApiException(
+          'Not connected to FYERS. Add an access token first.',
           authExpired: true);
     }
     return <String, String>{
@@ -87,7 +87,8 @@ class FyersMarketDataService {
         if (response.statusCode == 200 && body != null) {
           final String status = '${body['s'] ?? 'ok'}';
           if (status.toLowerCase() == 'error') {
-            final FyersApiException error = _errorFromBody(body, response.statusCode);
+            final FyersApiException error =
+                _errorFromBody(body, response.statusCode);
             if (error.authExpired || error.permissionDenied) throw error;
             lastError = error;
           } else {
@@ -131,7 +132,8 @@ class FyersMarketDataService {
     final DateTime end = DateTime(to.year, to.month, to.day);
 
     while (!cursor.isAfter(end)) {
-      final DateTime chunkEnd = cursor.add(const Duration(days: _historyChunkDays));
+      final DateTime chunkEnd =
+          cursor.add(const Duration(days: _historyChunkDays));
       final DateTime rangeTo = chunkEnd.isAfter(end) ? end : chunkEnd;
       final Map<String, dynamic> body = await _getJson(
         '/data/history',
@@ -165,8 +167,8 @@ class FyersMarketDataService {
   Future<Map<String, StockQuote>> fetchQuotes(List<String> tickers) async {
     final Map<String, StockQuote> quotes = <String, StockQuote>{};
     for (int start = 0; start < tickers.length; start += _quoteBatchSize) {
-      final List<String> batch =
-          tickers.sublist(start, (start + _quoteBatchSize).clamp(0, tickers.length));
+      final List<String> batch = tickers.sublist(
+          start, (start + _quoteBatchSize).clamp(0, tickers.length));
       final Map<String, dynamic> body = await _getJson(
         '/data/quotes',
         query: <String, String>{'symbols': batch.join(',')},
@@ -212,7 +214,8 @@ class FyersMarketDataService {
             if (name != 'CM' && name != 'Capital Market') continue;
             final String status =
                 '${segment['status'] ?? segment['marketStatus'] ?? entry['marketStatus'] ?? ''}';
-            final String message = '${segment['msg'] ?? segment['message'] ?? ''}';
+            final String message =
+                '${segment['msg'] ?? segment['message'] ?? ''}';
             return MarketStatus(
               exchange: exchange,
               segment: 'CM',
@@ -267,7 +270,8 @@ class FyersMarketDataService {
       names[ticker] = name;
     }
     if (names.isEmpty) {
-      throw FyersApiException('The FYERS symbol master was empty or malformed.');
+      throw FyersApiException(
+          'The FYERS symbol master was empty or malformed.');
     }
     return names;
   }
@@ -279,8 +283,11 @@ class FyersMarketDataService {
     final int? code = _toInt(body['code']);
     final String message =
         '${body['message'] ?? body['error_description'] ?? body['error'] ?? 'FYERS request failed'}';
-    final bool authExpired =
-        code == -8 || code == -15 || code == -16 || code == -17 || statusCode == 401;
+    final bool authExpired = code == -8 ||
+        code == -15 ||
+        code == -16 ||
+        code == -17 ||
+        statusCode == 401;
     return FyersApiException(
       message,
       statusCode: statusCode,

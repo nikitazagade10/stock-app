@@ -89,8 +89,11 @@ class FyersAuthService {
     }
     if (trimmed.contains('auth_code=') || trimmed.contains('?')) {
       final Uri? uri = Uri.tryParse(trimmed);
-      final Map<String, String>? params =
-          uri == null ? null : (uri.queryParameters.isEmpty ? Uri.splitQueryString(trimmed) : uri.queryParameters);
+      final Map<String, String>? params = uri == null
+          ? null
+          : (uri.queryParameters.isEmpty
+              ? Uri.splitQueryString(trimmed)
+              : uri.queryParameters);
       final String? code = params?['auth_code'] ?? params?['code'];
       if (code == null || code.isEmpty) {
         throw FyersAuthException(
@@ -132,7 +135,8 @@ class FyersAuthService {
           '${AppConfig.authBackendBaseUrl.replaceAll(RegExp(r'/+$'), '')}/fyers/exchange');
       body = <String, dynamic>{'auth_code': authCode};
     } else {
-      endpoint = Uri.parse('${AppConfig.fyersApiBaseUrl}/api/v3/validate-authcode');
+      endpoint =
+          Uri.parse('${AppConfig.fyersApiBaseUrl}/api/v3/validate-authcode');
       final String digest = sha256
           .convert(utf8.encode(
               '${AppConfig.fyersClientId}:${AppConfig.personalAppSecret}'))

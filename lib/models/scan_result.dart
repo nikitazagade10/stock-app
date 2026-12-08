@@ -227,10 +227,11 @@ class ScanResult {
           .whereType<String>()
           .toList(),
       metrics: metrics is Map
-          ? metrics.map((dynamic key, dynamic value) => MapEntry<String, double>(
-              '$key',
-              value is num ? value.toDouble() : 0,
-            ))
+          ? metrics
+              .map((dynamic key, dynamic value) => MapEntry<String, double>(
+                    '$key',
+                    value is num ? value.toDouble() : 0,
+                  ))
           : const <String, double>{},
     );
   }

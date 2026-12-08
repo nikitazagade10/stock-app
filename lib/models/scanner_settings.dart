@@ -193,7 +193,8 @@ class ScannerSettings {
       errors.add('Minimum score must be between 0 and 100.');
     }
     if (minRewardRisk <= 0 || minRewardRisk > 20) {
-      errors.add('Minimum reward-to-risk must be greater than 0 and at most 20.');
+      errors
+          .add('Minimum reward-to-risk must be greater than 0 and at most 20.');
     }
     if (maxStaleDays < 1 || maxStaleDays > 30) {
       errors.add('Stale-data limit must be 1-30 calendar days.');
@@ -260,8 +261,8 @@ class ScannerSettings {
         adxThreshold: doubleOr('adxThreshold', fallback.adxThreshold),
         minScore: intOr('minScore', fallback.minScore),
         minRewardRisk: doubleOr('minRewardRisk', fallback.minRewardRisk),
-        marketFilterEnabled:
-            decoded['marketFilterEnabled'] as bool? ?? fallback.marketFilterEnabled,
+        marketFilterEnabled: decoded['marketFilterEnabled'] as bool? ??
+            fallback.marketFilterEnabled,
         maxStaleDays: intOr('maxStaleDays', fallback.maxStaleDays),
         universe: universe,
         themeMode: themeModes.contains(decoded['themeMode'])

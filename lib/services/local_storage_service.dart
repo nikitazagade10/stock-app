@@ -173,24 +173,29 @@ class LocalStorageService {
       if (decoded is! Map<String, dynamic>) {
         return (quotes: <String, StockQuote>{}, savedAt: null);
       }
-      final List<StockQuote> quotes = (decoded['quotes'] as List<dynamic>? ??
-              const <dynamic>[])
-          .whereType<Map<String, dynamic>>()
-          .map(StockQuote.fromJson)
-          .whereType<StockQuote>()
-          .toList();
+      final List<StockQuote> quotes =
+          (decoded['quotes'] as List<dynamic>? ?? const <dynamic>[])
+              .whereType<Map<String, dynamic>>()
+              .map(StockQuote.fromJson)
+              .whereType<StockQuote>()
+              .toList();
       final int? savedAt = (decoded['savedAt'] as num?)?.toInt();
       return (
-        quotes: <String, StockQuote>{for (final StockQuote q in quotes) q.ticker: q},
-        savedAt: savedAt == null ? null : DateTime.fromMillisecondsSinceEpoch(savedAt),
+        quotes: <String, StockQuote>{
+          for (final StockQuote q in quotes) q.ticker: q
+        },
+        savedAt: savedAt == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(savedAt),
       );
     } catch (_) {
       return (quotes: <String, StockQuote>{}, savedAt: null);
     }
   }
 
-  Future<void> saveSymbolMaster(Map<String, String> names) =>
-      _prefs.setString(_symbolMasterKey, jsonEncode(<String, dynamic>{
+  Future<void> saveSymbolMaster(Map<String, String> names) => _prefs.setString(
+      _symbolMasterKey,
+      jsonEncode(<String, dynamic>{
         'savedAt': DateTime.now().millisecondsSinceEpoch,
         'names': names,
       }));
@@ -203,7 +208,8 @@ class LocalStorageService {
       if (decoded is! Map<String, dynamic>) return <String, String>{};
       final int? savedAt = (decoded['savedAt'] as num?)?.toInt();
       if (savedAt == null ||
-          DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(savedAt)) >
+          DateTime.now()
+                  .difference(DateTime.fromMillisecondsSinceEpoch(savedAt)) >
               const Duration(hours: 24)) {
         return <String, String>{};
       }
@@ -216,8 +222,9 @@ class LocalStorageService {
     }
   }
 
-  Future<void> saveMarketStatusLabel(String label) =>
-      _prefs.setString(_marketStatusKey, jsonEncode(<String, dynamic>{
+  Future<void> saveMarketStatusLabel(String label) => _prefs.setString(
+      _marketStatusKey,
+      jsonEncode(<String, dynamic>{
         'label': label,
         'savedAt': DateTime.now().millisecondsSinceEpoch,
       }));
@@ -268,8 +275,7 @@ class LocalStorageService {
     return value == null || value.isEmpty ? null : value;
   }
 
-  Future<void> clearPendingAuthState() =>
-      _prefs.remove(_pendingAuthStateKey);
+  Future<void> clearPendingAuthState() => _prefs.remove(_pendingAuthStateKey);
 
   Future<void> clearCaches() async {
     final List<String> keys = _prefs

@@ -175,10 +175,9 @@ List<ScanResult> sectorStocks({
   required bool bullish,
   int limit = 10,
 }) {
-  final Set<String> members =
-      (sectorMembers[sectorTicker] ?? const <String>[])
-          .map((String symbol) => 'NSE:$symbol-EQ'.toUpperCase())
-          .toSet();
+  final Set<String> members = (sectorMembers[sectorTicker] ?? const <String>[])
+      .map((String symbol) => 'NSE:$symbol-EQ'.toUpperCase())
+      .toSet();
   final List<ScanResult> matched = results
       .where(
         (ScanResult result) =>
