@@ -68,6 +68,18 @@ class IndicatorSnapshot {
     this.distanceFromEmaShortPct,
     this.benchmarkBullish = false,
     this.benchmarkBearish = false,
+    this.benchmarkRegime = 'unknown',
+    this.emaShortRising = false,
+    this.emaMediumRising = false,
+    this.emaShortFalling = false,
+    this.emaMediumFalling = false,
+    this.adxRising = false,
+    this.swingLow,
+    this.swingHigh,
+    this.structureHigh,
+    this.structureLow,
+    this.averageTradedValue,
+    this.abnormalVolumeSpike = false,
   });
 
   final double close;
@@ -135,6 +147,34 @@ class IndicatorSnapshot {
 
   final bool benchmarkBullish;
   final bool benchmarkBearish;
+
+  /// `bullish`, `bearish`, `neutral` or `unknown` from Nifty EMA20/EMA50.
+  final String benchmarkRegime;
+
+  final bool emaShortRising;
+  final bool emaMediumRising;
+  final bool emaShortFalling;
+  final bool emaMediumFalling;
+
+  /// ADX now versus its value `slopeLookback` sessions ago.
+  final bool adxRising;
+
+  /// Swing low/high of the sessions just before the signal candle, used for
+  /// the structure stop.
+  final double? swingLow;
+  final double? swingHigh;
+
+  /// Highest high / lowest low of the 120 sessions before the signal candle,
+  /// used as the major resistance/support for the target.
+  final double? structureHigh;
+  final double? structureLow;
+
+  /// 20-session average of close x volume in rupees.
+  final double? averageTradedValue;
+
+  /// True when the signal volume is more than three times its 20-day average,
+  /// which looks like a one-off block rather than healthy expansion.
+  final bool abnormalVolumeSpike;
 
   bool get hasIndicators =>
       emaShort != null &&
@@ -393,14 +433,14 @@ class IndicatorCalculator {
 
     final int window = settings.breakoutLookback;
     final int windowStart = last - window;
-    final int volumeStart = last - 20;
+    final int volumeStart = last - settings.volumeLookback;
     double? averageVolume;
     if (volumeStart >= 0) {
       double sum = 0;
       for (int i = volumeStart; i < last; i++) {
         sum += volumes[i];
       }
-      averageVolume = sum / 20;
+      averageVolume = sum / settings.volumeLookback;
     }
     final int recentStart = last - 10;
 
@@ -409,19 +449,26 @@ class IndicatorCalculator {
     final double? priorLow =
         windowStart >= 0 ? lowestBetween(lows, windowStart, last) : null;
 
-    final double? atrValue = atr(candles, ScannerSettings.atrPeriod);
+    final double? atrValue = atr(candles, settings.atrPeriod);
 
     // ---- Setup-quality inputs --------------------------------------------
-    // ATR now against ATR about 40 sessions ago: below 1.0 is a contracting,
-    // coiling base rather than an expanding, post-run one.
+    // ATR of the base against ATR about 40 sessions ago: below 1.0 is a
+    // contracting, coiling base rather than an expanding, post-run one.
+    // The signal bar is left out of the base ATR. A strong breakout candle
+    // raises ATR on its own, so including it would penalise the very breakout
+    // this block is meant to reward.
     double? atrContraction;
     final int contractionIndex = last - 40;
-    if (atrValue != null && contractionIndex >= ScannerSettings.atrPeriod) {
+    if (contractionIndex >= settings.atrPeriod) {
+      final double? baseAtr =
+          atr(candles.sublist(0, last), settings.atrPeriod);
       final double? atrThen = atr(
         candles.sublist(0, contractionIndex + 1),
-        ScannerSettings.atrPeriod,
+        settings.atrPeriod,
       );
-      if (atrThen != null && atrThen > 0) atrContraction = atrValue / atrThen;
+      if (baseAtr != null && atrThen != null && atrThen > 0) {
+        atrContraction = baseAtr / atrThen;
+      }
     }
 
     // Width of the last 20 sessions relative to the last 60: a tight base
@@ -488,6 +535,7 @@ class IndicatorCalculator {
 
     bool benchmarkBullish = false;
     bool benchmarkBearish = false;
+    String benchmarkRegime = 'unknown';
     if (benchmarkCloses.length > 50) {
       final List<double?> benchEma20 = ema(benchmarkCloses, 20);
       final List<double?> benchEma50 = ema(benchmarkCloses, 50);
@@ -497,8 +545,77 @@ class IndicatorCalculator {
       if (e20 != null && e50 != null) {
         benchmarkBullish = benchClose > e20 && e20 > e50;
         benchmarkBearish = benchClose < e20 && e20 < e50;
+        benchmarkRegime = benchmarkBullish
+            ? 'bullish'
+            : benchmarkBearish
+                ? 'bearish'
+                : 'neutral';
       }
     }
+
+    // ---- V4 additions ----------------------------------------------------
+    final int slopeIndexV4 = last - settings.slopeLookback;
+    bool emaShortRising = false;
+    bool emaMediumRising = false;
+    bool emaShortFalling = false;
+    bool emaMediumFalling = false;
+    if (slopeIndexV4 >= 0) {
+      final double? shortNow = emaShort[last];
+      final double? shortThen = emaShort[slopeIndexV4];
+      final double? mediumNow = emaMedium[last];
+      final double? mediumThen = emaMedium[slopeIndexV4];
+      emaShortRising = shortNow != null && shortThen != null
+          ? shortNow > shortThen
+          : false;
+      emaMediumRising = mediumNow != null && mediumThen != null
+          ? mediumNow > mediumThen
+          : false;
+      emaShortFalling = shortNow != null && shortThen != null
+          ? shortNow < shortThen
+          : false;
+      emaMediumFalling = mediumNow != null && mediumThen != null
+          ? mediumNow < mediumThen
+          : false;
+    }
+
+    bool adxRising = false;
+    final AdxValues? adxNow = adx(candles, ScannerSettings.adxPeriod);
+    final int adxThenIndex = last - settings.slopeLookback;
+    if (adxNow != null && adxThenIndex > ScannerSettings.adxPeriod * 2) {
+      final AdxValues? adxThen = adx(
+        candles.sublist(0, adxThenIndex + 1),
+        ScannerSettings.adxPeriod,
+      );
+      if (adxThen != null) adxRising = adxNow.adx > adxThen.adx;
+    }
+
+    final int swingStart = last - 5;
+    final double? swingLow =
+        swingStart >= 0 ? lowestBetween(lows, swingStart, last) : null;
+    final double? swingHigh =
+        swingStart >= 0 ? highestBetween(highs, swingStart, last) : null;
+    final int structureStart =
+        last - ScannerSettings.structureLookback;
+    final double? structureHigh = structureStart >= 0
+        ? highestBetween(highs, structureStart, last)
+        : null;
+    final double? structureLow = structureStart >= 0
+        ? lowestBetween(lows, structureStart, last)
+        : null;
+
+    double? averageTradedValue;
+    if (last - settings.volumeLookback >= 0) {
+      double turnover = 0;
+      for (int i = last - settings.volumeLookback; i < last; i++) {
+        turnover += closes[i] * volumes[i];
+      }
+      averageTradedValue = turnover / settings.volumeLookback;
+    }
+    final double? relativeVolume = averageVolume != null && averageVolume > 0
+        ? volumes[last] / averageVolume
+        : null;
+    final bool abnormalVolumeSpike =
+        relativeVolume != null && relativeVolume > 3.0;
 
     return IndicatorSnapshot(
       close: closes[last],
@@ -511,12 +628,10 @@ class IndicatorCalculator {
       emaMediumSlope: mediumSlope,
       rsi: rsiSeries[last],
       macd: macd(closes),
-      adx: adx(candles, ScannerSettings.adxPeriod),
+      adx: adxNow,
       atr: atrValue,
       averageVolume: averageVolume,
-      relativeVolume: averageVolume != null && averageVolume > 0
-          ? volumes[last] / averageVolume
-          : null,
+      relativeVolume: relativeVolume,
       priorHigh: priorHigh,
       priorLow: priorLow,
       rangeHigh: priorHigh,
@@ -539,6 +654,18 @@ class IndicatorCalculator {
       distanceFromEmaShortPct: distanceFromEmaShortPct,
       benchmarkBullish: benchmarkBullish,
       benchmarkBearish: benchmarkBearish,
+      benchmarkRegime: benchmarkRegime,
+      emaShortRising: emaShortRising,
+      emaMediumRising: emaMediumRising,
+      emaShortFalling: emaShortFalling,
+      emaMediumFalling: emaMediumFalling,
+      adxRising: adxRising,
+      swingLow: swingLow,
+      swingHigh: swingHigh,
+      structureHigh: structureHigh,
+      structureLow: structureLow,
+      averageTradedValue: averageTradedValue,
+      abnormalVolumeSpike: abnormalVolumeSpike,
     );
   }
 }

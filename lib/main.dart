@@ -30,7 +30,6 @@ Future<void> main() async {
   final MarketDataRepository marketData = MarketDataRepository(
     api: api,
     storage: storage,
-    auth: auth,
   );
   final WatchlistRepository watchlist = WatchlistRepository(storage);
 

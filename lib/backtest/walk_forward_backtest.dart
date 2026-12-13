@@ -1,39 +1,88 @@
 import '../models/candle.dart';
 import '../models/scan_result.dart';
 import '../models/scanner_settings.dart';
+import '../scanner/hourly_confirmation.dart';
 import '../scanner/indicator_calculator.dart';
+import '../scanner/legacy_score_calculator.dart';
 import '../scanner/score_calculator.dart';
 import '../scanner/score_weights.dart';
 import '../scanner/stock_scanner.dart';
 import 'backtest_report.dart';
+import 'trade_simulator.dart';
 
-/// One profile to evaluate: a settings object plus a weight set.
+/// Which daily engine a backtest run uses.
+enum BacktestStrategy {
+  /// Strategy A: the previous 100-point rules (legacy weights, gates).
+  legacyV3,
+
+  /// Strategy B: V4 daily rules, no 1H confirmation.
+  v4Daily,
+
+  /// Strategy C: V4 daily rules plus the 1H entry confirmation.
+  v4With1h,
+}
+
+/// One profile to evaluate: settings, weights and strategy version.
 class BacktestConfig {
   const BacktestConfig({
     required this.label,
-    this.weights = const ScoreWeights(),
     this.settings = const ScannerSettings(),
+    this.weights = const ScoreWeights(),
+    this.strategy = BacktestStrategy.v4Daily,
     this.horizonDays = 10,
+    this.inSampleFraction = 0.8,
   });
 
   final String label;
-  final ScoreWeights weights;
   final ScannerSettings settings;
+  final ScoreWeights weights;
+  final BacktestStrategy strategy;
 
   /// Sessions after entry at which an unresolved trade is closed at the close.
   final int horizonDays;
+
+  /// Fraction of the trade sample reported as in-sample.
+  final double inSampleFraction;
+}
+
+/// A trade the strategy would take, before portfolio and cost checks.
+class _Signal {
+  const _Signal({
+    required this.symbol,
+    required this.index,
+    required this.direction,
+    required this.score,
+    required this.setup,
+    required this.regime,
+    this.sector,
+  });
+
+  final String symbol;
+  final int index;
+  final ScanDirection direction;
+  final int score;
+  final TradeSetup setup;
+  final String regime;
+  final String? sector;
+}
+
+class _OpenTrade {
+  const _OpenTrade({required this.exitDate, required this.riskAmount});
+
+  final DateTime exitDate;
+  final double riskAmount;
 }
 
 /// Sequential, walk-forward evaluation of the scanner on daily candles.
 ///
 /// For every bar from the warm-up point onward, the scanner sees only the
-/// candles up to and including that bar — exactly what the app has on that
-/// evening — and any signal it raises is simulated forward on the bars that
-/// follow. Nothing from the future reaches the decision, so the weights,
-/// thresholds and minimum score are measured the way they would have been live.
+/// candles up to and including that bar. Signals are entered at the next bar's
+/// open, which is the first executable price after the close that produced the
+/// signal. The portfolio pass then enforces the position and combined-risk
+/// limits, charges estimated costs and reports in-sample and out-of-sample
+/// results separately.
 ///
-/// This is an evaluation, not an optimiser: the weights are fixed for the whole
-/// run, so no window is fitted to its own outcome.
+/// This is an evaluation, not an optimiser: no threshold is fitted to the data.
 class WalkForwardBacktest {
   const WalkForwardBacktest._();
 
@@ -41,12 +90,32 @@ class WalkForwardBacktest {
     required Map<String, List<Candle>> candlesBySymbol,
     required List<Candle> benchmarkCandles,
     required BacktestConfig config,
+    Map<String, List<Candle>> hourlyBySymbol = const <String, List<Candle>>{},
+    Map<String, String> sectorBySymbol = const <String, String>{},
   }) {
     final ScannerSettings settings = config.settings;
     final List<Candle> benchmark = StockScanner.cleanCandles(benchmarkCandles);
-    final List<BacktestTrade> trades = <BacktestTrade>[];
+
+    if (config.strategy == BacktestStrategy.v4With1h &&
+        hourlyBySymbol.isEmpty) {
+      return BacktestReport(
+        label: config.label,
+        trades: const <BacktestTrade>[],
+        decisions: 0,
+        signals: 0,
+        symbols: 0,
+        horizonDays: config.horizonDays,
+        inSampleFraction: config.inSampleFraction,
+        hourlyAvailable: false,
+        note: 'Hourly candles were not supplied, so Strategy C was skipped. '
+            'This is not a zero-trade result: the strategy was not evaluated.',
+        initialEquity: settings.accountEquity,
+      );
+    }
+
+    final List<_Signal> signals = <_Signal>[];
     int decisions = 0;
-    int signals = 0;
+    int rawSignals = 0;
     int symbols = 0;
 
     for (final MapEntry<String, List<Candle>> entry
@@ -54,16 +123,14 @@ class WalkForwardBacktest {
       final List<Candle> candles = StockScanner.cleanCandles(entry.value);
       if (candles.length < settings.requiredCandles + 2) continue;
       symbols++;
+      final List<Candle>? hourly = hourlyBySymbol[entry.key];
+      final String? sector = sectorBySymbol[entry.key];
 
-      // One position at a time per symbol: a second signal while the first
-      // trade is still open would double-count the same move.
       int busyUntil = -1;
       for (int i = settings.requiredCandles - 1; i < candles.length - 1; i++) {
         if (i <= busyUntil) continue;
-        final List<Candle> bench =
-            _benchmarkUpTo(benchmark, candles[i].sessionDate);
+        final List<Candle> bench = _benchmarkUpTo(benchmark, candles[i].sessionDate);
         if (bench.length < settings.rsLongLookback + 5) continue;
-
         final IndicatorSnapshot snapshot = IndicatorCalculator.snapshot(
           candles: candles.sublist(0, i + 1),
           benchmarkCandles: bench,
@@ -72,110 +139,204 @@ class WalkForwardBacktest {
         if (!snapshot.hasIndicators) continue;
         decisions++;
 
-        final ScoreEvaluation buy = ScoreCalculator.evaluate(
-          snapshot: snapshot,
-          settings: settings,
-          direction: ScanDirection.buy,
-          weights: config.weights,
-        );
-        final ScoreEvaluation sell = ScoreCalculator.evaluate(
-          snapshot: snapshot,
-          settings: settings,
-          direction: ScanDirection.sell,
-          weights: config.weights,
-        );
-        final ScoreEvaluation chosen = buy.score >= sell.score ? buy : sell;
-        final TradeSetup? setup = chosen.setup;
-        if (setup == null) continue;
-        if (!chosen.passesGates) continue;
-        if (chosen.score < settings.minScore) continue;
-        signals++;
-
-        final BacktestTrade? trade = _simulate(
+        final _Signal? signal = _evaluate(
           symbol: entry.key,
           candles: candles,
-          decisionIndex: i,
-          setup: setup,
-          direction: chosen.direction,
-          score: chosen.score,
-          horizonDays: config.horizonDays,
+          index: i,
+          snapshot: snapshot,
+          config: config,
+          hourly: hourly,
+          sector: sector,
         );
-        if (trade == null) continue;
-        trades.add(trade);
-        busyUntil = i + trade.barsHeld;
+        if (signal == null) continue;
+        rawSignals++;
+        signals.add(signal);
+        // One position at a time per symbol: a second signal while the first
+        // trade is open would double-count the same move.
+        busyUntil = i + config.horizonDays;
       }
     }
+
+    signals.sort((_Signal a, _Signal b) =>
+        candlesBySymbol[a.symbol]![a.index + 1]
+            .timestamp
+            .compareTo(candlesBySymbol[b.symbol]![b.index + 1].timestamp));
+
+    final (List<BacktestTrade> trades, int skipped) = _portfolio(
+      signals: signals,
+      candlesBySymbol: candlesBySymbol,
+      config: config,
+    );
 
     return BacktestReport(
       label: config.label,
       trades: trades,
       decisions: decisions,
-      signals: signals,
+      signals: rawSignals,
       symbols: symbols,
       horizonDays: config.horizonDays,
+      skippedByRisk: skipped,
+      inSampleFraction: config.inSampleFraction,
+      initialEquity: settings.accountEquity,
     );
   }
 
-  /// Walks the bars after the decision bar until the stop or target is touched,
-  /// the horizon is reached, or the series ends.
-  ///
-  /// A bar that gaps through the stop fills at its open (worse than the stop),
-  /// and when both levels are touched on the same bar the stop is assumed to
-  /// have been hit first. Both choices deliberately understate the result.
-  static BacktestTrade? _simulate({
+  static _Signal? _evaluate({
     required String symbol,
     required List<Candle> candles,
-    required int decisionIndex,
-    required TradeSetup setup,
-    required ScanDirection direction,
-    required int score,
-    required int horizonDays,
+    required int index,
+    required IndicatorSnapshot snapshot,
+    required BacktestConfig config,
+    required List<Candle>? hourly,
+    required String? sector,
   }) {
-    final int last = candles.length - 1;
-    final int horizonIndex = decisionIndex + horizonDays;
-    final int end = horizonIndex <= last ? horizonIndex : last;
-    if (end <= decisionIndex) return null;
+    final ScannerSettings settings = config.settings;
+    final String regime = snapshot.benchmarkRegime;
 
-    final bool isBuy = direction == ScanDirection.buy;
-    final double entry = setup.entry;
-    final double stop = setup.stop;
-    final double target = setup.target;
-    if ((entry - stop).abs() <= 0) return null;
-
-    BacktestTrade build(
-            Candle bar, int index, double exit, BacktestExit reason) =>
-        BacktestTrade(
-          symbol: symbol,
-          direction: direction,
-          score: score,
-          entryDate: candles[decisionIndex].timestamp,
-          entry: entry,
-          stop: stop,
-          target: target,
-          exitDate: bar.timestamp,
-          exit: exit,
-          reason: reason,
-          barsHeld: index - decisionIndex,
-        );
-
-    for (int j = decisionIndex + 1; j <= end; j++) {
-      final Candle bar = candles[j];
-      if (isBuy) {
-        if (bar.open <= stop) return build(bar, j, bar.open, BacktestExit.stop);
-        if (bar.low <= stop) return build(bar, j, stop, BacktestExit.stop);
-        if (bar.high >= target) {
-          return build(bar, j, target, BacktestExit.target);
-        }
-      } else {
-        if (bar.open >= stop) return build(bar, j, bar.open, BacktestExit.stop);
-        if (bar.high >= stop) return build(bar, j, stop, BacktestExit.stop);
-        if (bar.low <= target) {
-          return build(bar, j, target, BacktestExit.target);
-        }
-      }
-      if (j == end) return build(bar, j, bar.close, BacktestExit.horizon);
+    if (config.strategy == BacktestStrategy.legacyV3) {
+      final LegacyScoreEvaluation buy = LegacyScoreCalculator.evaluate(
+        snapshot: snapshot,
+        settings: settings,
+        direction: ScanDirection.buy,
+        weights: config.weights,
+      );
+      final LegacyScoreEvaluation sell = LegacyScoreCalculator.evaluate(
+        snapshot: snapshot,
+        settings: settings,
+        direction: ScanDirection.sell,
+        weights: config.weights,
+      );
+      final LegacyScoreEvaluation chosen = buy.score >= sell.score ? buy : sell;
+      if (!chosen.passesGates) return null;
+      if (chosen.score < settings.minScoreWatchlist) return null;
+      if (chosen.setup == null) return null;
+      return _Signal(
+        symbol: symbol,
+        index: index,
+        direction: chosen.direction,
+        score: chosen.score,
+        setup: chosen.setup!,
+        regime: regime,
+        sector: sector,
+      );
     }
-    return null;
+
+    final ScoreEvaluation buy = ScoreCalculator.evaluate(
+      snapshot: snapshot,
+      settings: settings,
+      direction: ScanDirection.buy,
+    );
+    final ScoreEvaluation sell = ScoreCalculator.evaluate(
+      snapshot: snapshot,
+      settings: settings,
+      direction: ScanDirection.sell,
+    );
+    ScoreEvaluation chosen;
+    if (buy.passesFilters != sell.passesFilters) {
+      chosen = buy.passesFilters ? buy : sell;
+    } else {
+      chosen = buy.score >= sell.score ? buy : sell;
+    }
+    if (!chosen.passesFilters) return null;
+    if (chosen.score < settings.minScoreStrong) return null;
+
+    if (config.strategy == BacktestStrategy.v4With1h) {
+      if (hourly == null || hourly.isEmpty) return null;
+      final List<Candle> hourlyToDecision =
+          _hourlyUpTo(hourly, candles[index].sessionDate);
+      final HourlyEvaluation confirmation = HourlyConfirmation.evaluate(
+        candles: hourlyToDecision,
+        direction: chosen.direction,
+        settings: settings,
+        dailyLevel: chosen.setup?.structureLevel,
+      );
+      if (!confirmation.meets(
+        settings: settings,
+        direction: chosen.direction,
+      )) {
+        return null;
+      }
+    }
+
+    if (chosen.setup == null) return null;
+    return _Signal(
+      symbol: symbol,
+      index: index,
+      direction: chosen.direction,
+      score: chosen.score,
+      setup: chosen.setup!,
+      regime: regime,
+      sector: sector,
+    );
+  }
+
+  /// Portfolio pass: enforces position/risk limits, sizes each trade from the
+  /// live equity and charges costs. Returns the trades and the skip count.
+  static (List<BacktestTrade>, int) _portfolio({
+    required List<_Signal> signals,
+    required Map<String, List<Candle>> candlesBySymbol,
+    required BacktestConfig config,
+  }) {
+    final ScannerSettings settings = config.settings;
+    final List<BacktestTrade> trades = <BacktestTrade>[];
+    final List<_OpenTrade> open = <_OpenTrade>[];
+    double equity = settings.accountEquity;
+    int skipped = 0;
+
+    for (final _Signal signal in signals) {
+      final List<Candle> candles = candlesBySymbol[signal.symbol]!;
+      final Candle entryBar = candles[signal.index + 1];
+      final DateTime entryDate = entryBar.timestamp;
+
+      // Realise every position that has already closed by this entry date.
+      open.removeWhere((_OpenTrade position) {
+        if (!position.exitDate.isAfter(entryDate)) {
+          // Net P&L is applied when the trade is created below, so only the
+          // slot and risk are released here.
+          return true;
+        }
+        return false;
+      });
+
+      if (open.length >= settings.maxOpenPositions) {
+        skipped++;
+        continue;
+      }
+      final double riskBudget = equity * settings.riskPerTradePct / 100;
+      final double openRisk = open.fold<double>(
+          0, (double sum, _OpenTrade p) => sum + p.riskAmount);
+      if (openRisk + riskBudget >
+          equity * settings.maxPortfolioRiskPct / 100 + 1e-9) {
+        skipped++;
+        continue;
+      }
+
+      final BacktestTrade? trade = TradeSimulator.simulate(
+        symbol: signal.symbol,
+        direction: signal.direction,
+        score: signal.score,
+        candles: candles,
+        entryIndex: signal.index + 1,
+        setup: signal.setup,
+        settings: settings,
+        riskBudget: riskBudget,
+        horizonDays: config.horizonDays,
+        regime: signal.regime,
+        sector: signal.sector,
+      );
+      if (trade == null) {
+        skipped++;
+        continue;
+      }
+      trades.add(trade);
+      equity += trade.netPnl;
+      open.add(_OpenTrade(
+        exitDate: trade.exitDate,
+        riskAmount: trade.risk,
+      ));
+    }
+
+    return (trades, skipped);
   }
 
   /// Benchmark candles up to and including [session] (no look-ahead).
@@ -193,5 +354,16 @@ class WalkForwardBacktest {
       }
     }
     return found < 0 ? const <Candle>[] : benchmark.sublist(0, found + 1);
+  }
+
+  /// Hourly candles that were complete by the 15:30 IST close of [session].
+  static List<Candle> _hourlyUpTo(List<Candle> hourly, DateTime session) {
+    // 15:30 IST equals 10:00 UTC. A one-hour candle starting at 15:15 is the
+    // last one that is complete then, so the cutoff is the close itself.
+    final DateTime closeUtc =
+        DateTime.utc(session.year, session.month, session.day, 10, 0);
+    return hourly
+        .where((Candle c) => !c.timestamp.add(const Duration(hours: 1)).isAfter(closeUtc))
+        .toList();
   }
 }

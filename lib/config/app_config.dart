@@ -105,6 +105,9 @@ class AppConfig {
   /// Per-symbol candle history kept in the local cache.
   static const int historyDays = 400;
 
+  /// Calendar days of hourly history fetched for the 1H confirmation.
+  static const int hourlyHistoryDays = 60;
+
   static bool get hasClientId => fyersClientId.isNotEmpty;
 
   static bool get usesBackendAuth => authBackendBaseUrl.isNotEmpty;

@@ -5,6 +5,7 @@ import 'package:swing_scanner/models/candle.dart';
 import 'package:swing_scanner/models/scan_result.dart';
 import 'package:swing_scanner/models/scanner_settings.dart';
 import 'package:swing_scanner/scanner/score_weights.dart';
+import 'package:swing_scanner/scanner/v4_weights.dart';
 
 import 'helpers/test_series.dart';
 
@@ -17,11 +18,13 @@ BacktestTrade _trade({
   ScanDirection direction = ScanDirection.buy,
   BacktestExit reason = BacktestExit.target,
   int barsHeld = 3,
+  double netPnl = 0,
+  double costR = 0,
 }) =>
     BacktestTrade(
       symbol: 'NSE:TEST-EQ',
       direction: direction,
-      score: 70,
+      score: 85,
       entryDate: entryDate,
       entry: entry,
       stop: stop,
@@ -30,39 +33,50 @@ BacktestTrade _trade({
       exit: exit,
       reason: reason,
       barsHeld: barsHeld,
+      netPnl: netPnl,
+      costR: costR,
+      plannedRewardRisk: 2.5,
     );
 
 void main() {
   group('BacktestReport', () {
     final DateTime day = DateTime(2026, 1, 1);
     final List<BacktestTrade> trades = <BacktestTrade>[
-      // +2R then -1R then +1.5R then -1R => total +1.5R over four trades.
+      // +2R, -1R, +1.5R, -1R gross; 0.1R costs each => +1.1R net.
       _trade(
           entryDate: day,
           exitDate: day.add(const Duration(days: 3)),
           entry: 100,
           stop: 98,
-          exit: 104),
+          exit: 104,
+          netPnl: 380,
+          costR: 0.1),
       _trade(
           entryDate: day,
           exitDate: day.add(const Duration(days: 5)),
           entry: 100,
           stop: 98,
           exit: 98,
-          reason: BacktestExit.stop),
+          reason: BacktestExit.stop,
+          netPnl: -220,
+          costR: 0.1),
       _trade(
           entryDate: day,
           exitDate: day.add(const Duration(days: 8)),
           entry: 100,
           stop: 98,
-          exit: 103),
+          exit: 103,
+          netPnl: 270,
+          costR: 0.1),
       _trade(
           entryDate: day,
           exitDate: day.add(const Duration(days: 9)),
           entry: 100,
           stop: 98,
           exit: 98,
-          reason: BacktestExit.stop),
+          reason: BacktestExit.stop,
+          netPnl: -220,
+          costR: 0.1),
     ];
     final BacktestReport report = BacktestReport(
       label: 'test',
@@ -71,77 +85,127 @@ void main() {
       signals: 4,
       symbols: 1,
       horizonDays: 10,
+      initialEquity: 100000,
     );
 
-    test('summarises R multiples, win rate, profit factor and drawdown', () {
+    test('summarises net R, rupees, costs and drawdown', () {
       expect(report.tradeCount, 4);
       expect(report.wins, 2);
+      expect(report.losses, 2);
       expect(report.winRate, closeTo(50, 1e-9));
-      expect(report.totalR, closeTo(1.5, 1e-9));
-      expect(report.averageR, closeTo(0.375, 1e-9));
-      expect(report.profitFactor, closeTo(3.5 / 2, 1e-9));
-      expect(report.averageRPerSignal, closeTo(1.5 / 4, 1e-9));
-      // Equity: +2, +1, +2.5, +1.5 — the dip after the first trade is 1R.
-      expect(report.maxDrawdownR, closeTo(1.0, 1e-9));
+      expect(report.totalR, closeTo(1.1, 1e-9));
+      expect(report.expectancyR, closeTo(0.275, 1e-9));
+      expect(report.netProfit, closeTo(210, 1e-9));
+      expect(report.netReturnPct, closeTo(0.21, 1e-9));
+      expect(report.profitFactor, closeTo(650 / 440, 1e-9));
+      expect(report.averagePlannedRewardRisk, closeTo(2.5, 1e-9));
+      // Equity: 1.9, 0.8, 2.2, 1.1 => the dip after the peak is 1.1R.
+      expect(report.maxDrawdownR, closeTo(1.1, 1e-9));
       expect(report.longestLosingStreak, 1);
+      expect(report.format(), contains('Sample size: 4 trades'));
     });
 
-    test('a profile that merely fires more often is not reported as better',
-        () {
-      BacktestTrade at(double exit) => _trade(
+    test('reports in-sample and out-of-sample groups separately', () {
+      // All four trades share one entry date, so the split puts them all in
+      // the in-sample group.
+      expect(report.inSampleGroup.count, 4);
+      expect(report.outOfSampleGroup.count, 0);
+    });
+
+    test('groups by regime and sector when available', () {
+      final BacktestReport grouped = BacktestReport(
+        label: 'grouped',
+        trades: <BacktestTrade>[
+          _trade(
+              entryDate: day,
+              exitDate: day.add(const Duration(days: 2)),
+              entry: 100,
+              stop: 98,
+              exit: 104,
+              netPnl: 380),
+          _trade(
+              entryDate: day.add(const Duration(days: 1)),
+              exitDate: day.add(const Duration(days: 4)),
+              entry: 100,
+              stop: 98,
+              exit: 98,
+              reason: BacktestExit.stop,
+              netPnl: -220),
+        ],
+        decisions: 10,
+        signals: 2,
+        symbols: 1,
+        horizonDays: 10,
+      );
+      expect(grouped.byRegime.prop((BacktestGroup g) => g.label), contains('unknown'));
+      expect(grouped.bySector.prop((BacktestGroup g) => g.label), contains('unknown'));
+    });
+
+    test('a profile that only fires more often is not called better', () {
+      BacktestTrade at(double exit, double netPnl) => _trade(
             entryDate: day,
             exitDate: day.add(const Duration(days: 4)),
             entry: 100,
             stop: 98,
             exit: exit,
+            netPnl: netPnl,
           );
-      // Two +1.5R trades: total 3R, average 1.5R.
       final BacktestReport baseline = BacktestReport(
         label: 'baseline',
-        trades: <BacktestTrade>[at(103), at(103)],
+        trades: <BacktestTrade>[at(103, 300), at(103, 300)],
         decisions: 100,
         signals: 2,
         symbols: 1,
         horizonDays: 10,
       );
-      // Five trades: total 4.5R but average 0.9R.
       final BacktestReport noisy = BacktestReport(
         label: 'noisy',
-        trades: <BacktestTrade>[at(104), at(102), at(102), at(102), at(99)],
+        trades: <BacktestTrade>[
+          at(104, 400),
+          at(102, 200),
+          at(102, 200),
+          at(102, 200),
+          at(99, -100),
+        ],
         decisions: 100,
         signals: 5,
         symbols: 1,
         horizonDays: 10,
       );
-      expect(noisy.totalR, greaterThan(baseline.totalR));
-      expect(noisy.averageR, lessThan(baseline.averageR));
+      expect(noisy.netProfit, greaterThan(baseline.netProfit));
+      expect(noisy.expectancyR, lessThan(baseline.expectancyR));
       final String verdict = BacktestReport.compare(baseline, noisy);
-      expect(verdict, contains('MARGINAL'));
+      expect(verdict, contains('sample is too small'));
     });
   });
 
   group('WalkForwardBacktest', () {
-    test('weights of both profiles still total 100 points', () {
+    test('both weight profiles still total 100 points', () {
       expect(const ScoreWeights().totalMax, 100);
       expect(ScoreWeights.legacy.totalMax, 100);
-      expect(ScoreWeights.legacy.hasSetupQuality, isFalse);
-      expect(const ScoreWeights().hasSetupQuality, isTrue);
+      expect(V4Weights.totalMax, 100);
     });
 
-    test('replays bars in order and resolves each trade on later candles', () {
-      // A steady uptrend makes every bar a fresh 20-day high, and the loose
-      // settings below let those bars pass the gates so the engine is exercised.
+    test('replays bars in order and enters at the next open', () {
       final ScannerSettings settings = const ScannerSettings().copyWith(
         rsiMin: 0,
         rsiMax: 100,
+        rsiGateMin: 0,
+        rsiGateMax: 100,
         adxThreshold: 0,
+        adxScoreThreshold: 0,
         minScore: 0,
+        minScoreWatchlist: 0,
+        minScoreWeak: 0,
         minRewardRisk: 0.1,
         volumeMultiplier: 0.5,
+        volumeStrongMultiplier: 0.5,
         marketFilterEnabled: false,
+        marketRegimeFilterEnabled: false,
+        sectorContextEnabled: false,
+        liquidityEnabled: false,
+        hourlyConfirmationEnabled: false,
       );
-      // Drift must exceed the intrabar range or no bar ever clears the prior
-      // high and the breakout gate can never confirm.
       final List<Candle> candles = candlesFromCloses(
         trendingCloses(320, driftPct: 0.8),
         rangePct: 0.5,
@@ -153,8 +217,9 @@ void main() {
         candlesBySymbol: <String, List<Candle>>{'NSE:TEST-EQ': candles},
         benchmarkCandles: benchmark,
         config: BacktestConfig(
-          label: 'new',
+          label: 'v4',
           settings: settings,
+          strategy: BacktestStrategy.v4Daily,
           horizonDays: 5,
         ),
       );
@@ -166,28 +231,32 @@ void main() {
         for (final Candle candle in candles) candle.sessionDate: candle,
       };
       for (final BacktestTrade trade in report.trades) {
-        final Candle entryBar = byDay[_sessionDate(trade.entryDate)]!;
-        // The decision used the close of its own bar, never a later one.
-        expect(trade.entry, closeTo(entryBar.close, 1e-6));
-        expect(trade.exitDate.isAfter(trade.entryDate), isTrue);
-        expect(trade.barsHeld, inInclusiveRange(1, 5));
+        final DateTime entryDay = _sessionDate(trade.entryDate);
+        final Candle entryBar = byDay[entryDay]!;
+        // Entry is the next bar's open, never a close that was already gone.
+        expect(trade.entry,
+            closeTo(entryBar.open * (1 + settings.slippageBps / 10000), 1e-6));
+        expect(trade.quantity, greaterThanOrEqualTo(1));
+        expect(trade.costR, greaterThan(0));
+        expect(trade.netPnl, isNot(0));
+        // Entry bar plus up to five holding sessions.
+        expect(trade.barsHeld, inInclusiveRange(1, 6));
       }
-      // Every trade in a one-way uptrend resolves without hitting its stop.
-      expect(report.stops, 0);
     });
 
-    test('the legacy profile runs on the same candles', () {
+    test('the legacy strategy runs on the same candles', () {
       final ScannerSettings settings = const ScannerSettings().copyWith(
         rsiMin: 0,
         rsiMax: 100,
         adxThreshold: 0,
-        minScore: 0,
+        minScoreWatchlist: 0,
         minRewardRisk: 0.1,
         volumeMultiplier: 0.5,
         marketFilterEnabled: false,
+        marketRegimeFilterEnabled: false,
+        liquidityEnabled: false,
+        hourlyConfirmationEnabled: false,
       );
-      // Drift must exceed the intrabar range or no bar ever clears the prior
-      // high and the breakout gate can never confirm.
       final List<Candle> candles = candlesFromCloses(
         trendingCloses(320, driftPct: 0.8),
         rangePct: 0.5,
@@ -202,6 +271,7 @@ void main() {
           label: 'legacy',
           settings: settings,
           weights: ScoreWeights.legacy,
+          strategy: BacktestStrategy.legacyV3,
           horizonDays: 5,
         ),
       );
@@ -210,6 +280,23 @@ void main() {
       expect(legacy.tradeCount, greaterThan(0));
       expect(legacy.format(), contains('legacy'));
     });
+
+    test('Strategy C says so when hourly data is missing', () {
+      final List<Candle> candles =
+          candlesFromCloses(trendingCloses(320, driftPct: 0.8));
+      final BacktestReport report = WalkForwardBacktest.run(
+        candlesBySymbol: <String, List<Candle>>{'NSE:TEST-EQ': candles},
+        benchmarkCandles:
+            candlesFromCloses(trendingCloses(320, start: 20000)),
+        config: const BacktestConfig(
+          label: 'v4 + 1h',
+          strategy: BacktestStrategy.v4With1h,
+        ),
+      );
+      expect(report.hourlyAvailable, isFalse);
+      expect(report.tradeCount, 0);
+      expect(report.note, contains('not evaluated'));
+    });
   });
 }
 
@@ -217,4 +304,9 @@ void main() {
 DateTime _sessionDate(DateTime value) {
   final DateTime ist = value.toUtc().add(const Duration(hours: 5, minutes: 30));
   return DateTime(ist.year, ist.month, ist.day);
+}
+
+extension on List<BacktestGroup> {
+  Iterable<String> prop(String Function(BacktestGroup g) select) =>
+      map((BacktestGroup g) => select(g));
 }

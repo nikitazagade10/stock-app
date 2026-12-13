@@ -163,6 +163,50 @@ class FyersMarketDataService {
     return candles;
   }
 
+  /// Hourly candles for [ticker], used only for entry confirmation.
+  ///
+  /// FYERS resolution `60` returns one candle per hour for the cash session.
+  /// Small chunks keep the response size and the rate-limit cost predictable.
+  Future<List<Candle>> fetchHourlyCandles(
+    String ticker, {
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final Map<DateTime, Candle> byTime = <DateTime, Candle>{};
+    DateTime cursor = DateTime(from.year, from.month, from.day);
+    final DateTime end = DateTime(to.year, to.month, to.day);
+    const int chunkDays = 60;
+
+    while (!cursor.isAfter(end)) {
+      final DateTime chunkEnd = cursor.add(const Duration(days: chunkDays));
+      final DateTime rangeTo = chunkEnd.isAfter(end) ? end : chunkEnd;
+      final Map<String, dynamic> body = await _getJson(
+        '/data/history',
+        query: <String, String>{
+          'symbol': ticker,
+          'resolution': '60',
+          'date_format': '1',
+          'range_from': _isoDate(cursor),
+          'range_to': _isoDate(rangeTo),
+          'cont_flag': '1',
+        },
+      );
+      final dynamic rows = body['candles'];
+      if (rows is List) {
+        for (final dynamic row in rows) {
+          if (row is! List) continue;
+          final Candle? candle = Candle.fromFyersRow(row);
+          if (candle != null) byTime[candle.timestamp] = candle;
+        }
+      }
+      cursor = rangeTo.add(const Duration(days: 1));
+    }
+
+    final List<Candle> candles = byTime.values.toList()
+      ..sort((Candle a, Candle b) => a.timestamp.compareTo(b.timestamp));
+    return candles;
+  }
+
   /// Latest quotes for up to [_quoteBatchSize] symbols per request.
   Future<Map<String, StockQuote>> fetchQuotes(List<String> tickers) async {
     final Map<String, StockQuote> quotes = <String, StockQuote>{};

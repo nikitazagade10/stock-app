@@ -31,15 +31,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _rsLong;
   late TextEditingController _breakout;
   late TextEditingController _volumeMultiplier;
+  late TextEditingController _minAtr;
+  late TextEditingController _maxAtr;
   late TextEditingController _adx;
   late TextEditingController _minScore;
+  late TextEditingController _minWatchlist;
+  late TextEditingController _minWeak;
   late TextEditingController _minRewardRisk;
   late TextEditingController _maxStaleDays;
+  late TextEditingController _minHourly;
+  late TextEditingController _minTradedValueCr;
+  late TextEditingController _riskPct;
+  late TextEditingController _maxPositions;
+  late TextEditingController _maxPortfolioRisk;
+  late TextEditingController _holdingDays;
+  late TextEditingController _equity;
   late TextEditingController _appId;
   late TextEditingController _secret;
   bool _obscureSecret = true;
   bool _savingCredentials = false;
-  bool _marketFilter = true;
+  bool _marketFilter = false;
+  bool _hourlyConfirmation = true;
   List<String> _errors = <String>[];
   bool _saving = false;
 
@@ -67,11 +79,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _breakout = TextEditingController(text: '${settings.breakoutLookback}');
     _volumeMultiplier =
         TextEditingController(text: _trim(settings.volumeMultiplier));
+    _minAtr = TextEditingController(text: _trim(settings.minAtrPct));
+    _maxAtr = TextEditingController(text: _trim(settings.maxAtrPct));
     _adx = TextEditingController(text: _trim(settings.adxThreshold));
-    _minScore = TextEditingController(text: '${settings.minScore}');
+    _minScore = TextEditingController(text: '${settings.minScoreStrong}');
+    _minWatchlist = TextEditingController(text: '${settings.minScoreWatchlist}');
+    _minWeak = TextEditingController(text: '${settings.minScoreWeak}');
     _minRewardRisk = TextEditingController(text: _trim(settings.minRewardRisk));
     _maxStaleDays = TextEditingController(text: '${settings.maxStaleDays}');
+    _minHourly = TextEditingController(text: '${settings.minHourlyScore}');
+    _minTradedValueCr = TextEditingController(
+        text: _trim(settings.minAverageTradedValue / 10000000));
+    _riskPct = TextEditingController(text: _trim(settings.riskPerTradePct));
+    _maxPositions = TextEditingController(text: '${settings.maxOpenPositions}');
+    _maxPortfolioRisk =
+        TextEditingController(text: _trim(settings.maxPortfolioRiskPct));
+    _holdingDays = TextEditingController(text: '${settings.maxHoldingDays}');
+    _equity = TextEditingController(text: _trim(settings.accountEquity));
     _marketFilter = settings.marketFilterEnabled;
+    _hourlyConfirmation = settings.hourlyConfirmationEnabled;
   }
 
   /// Disposes every controller that has been created so far. Safe to call
@@ -113,6 +139,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _volumeMultiplier.dispose();
     } catch (_) {}
     try {
+      _minAtr.dispose();
+    } catch (_) {}
+    try {
+      _maxAtr.dispose();
+    } catch (_) {}
+    try {
       _adx.dispose();
     } catch (_) {}
     try {
@@ -123,6 +155,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {}
     try {
       _maxStaleDays.dispose();
+    } catch (_) {}
+    try {
+      _minWatchlist.dispose();
+    } catch (_) {}
+    try {
+      _minWeak.dispose();
+    } catch (_) {}
+    try {
+      _minHourly.dispose();
+    } catch (_) {}
+    try {
+      _minTradedValueCr.dispose();
+    } catch (_) {}
+    try {
+      _riskPct.dispose();
+    } catch (_) {}
+    try {
+      _maxPositions.dispose();
+    } catch (_) {}
+    try {
+      _maxPortfolioRisk.dispose();
+    } catch (_) {}
+    try {
+      _holdingDays.dispose();
+    } catch (_) {}
+    try {
+      _equity.dispose();
     } catch (_) {}
   }
 
@@ -185,6 +244,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (multiplier == null) {
       parseErrors.add('Volume multiplier must be a number.');
     }
+    final double? minAtr = _double(_minAtr);
+    if (minAtr == null) {
+      parseErrors.add('Minimum ATR percent must be a number.');
+    }
+    final double? maxAtr = _double(_maxAtr);
+    if (maxAtr == null) {
+      parseErrors.add('Maximum ATR percent must be a number.');
+    }
     final double? adx = _double(_adx);
     if (adx == null) {
       parseErrors.add('ADX threshold must be a number.');
@@ -201,6 +268,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (staleDays == null) {
       parseErrors.add('Stale-data limit must be a whole number.');
     }
+    final int? minWatchlist = _int(_minWatchlist);
+    if (minWatchlist == null) {
+      parseErrors.add('Watchlist score must be a whole number.');
+    }
+    final int? minWeak = _int(_minWeak);
+    if (minWeak == null) {
+      parseErrors.add('Weak-candidate score must be a whole number.');
+    }
+    final int? minHourly = _int(_minHourly);
+    if (minHourly == null) {
+      parseErrors.add('Minimum 1H score must be a whole number.');
+    }
+    final double? minTradedValueCr = _double(_minTradedValueCr);
+    if (minTradedValueCr == null) {
+      parseErrors.add('Minimum traded value must be a number (₹ crore).');
+    }
+    final double? riskPct = _double(_riskPct);
+    if (riskPct == null) parseErrors.add('Risk per trade must be a number.');
+    final int? maxPositions = _int(_maxPositions);
+    if (maxPositions == null) {
+      parseErrors.add('Maximum open positions must be a whole number.');
+    }
+    final double? maxPortfolioRisk = _double(_maxPortfolioRisk);
+    if (maxPortfolioRisk == null) {
+      parseErrors.add('Maximum portfolio risk must be a number.');
+    }
+    final int? holdingDays = _int(_holdingDays);
+    if (holdingDays == null) {
+      parseErrors.add('Maximum holding period must be a whole number.');
+    }
+    final double? equity = _double(_equity);
+    if (equity == null) parseErrors.add('Account equity must be a number.');
 
     if (parseErrors.isNotEmpty) {
       setState(() => _errors = parseErrors);
@@ -218,10 +317,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           rsLongLookback: rsLong,
           breakoutLookback: breakout,
           volumeMultiplier: multiplier,
+          minAtrPct: minAtr,
+          maxAtrPct: maxAtr,
           adxThreshold: adx,
           minScore: minScore,
+          minScoreWatchlist: minWatchlist,
+          minScoreWeak: minWeak,
           minRewardRisk: minRr,
           maxStaleDays: staleDays,
+          hourlyConfirmationEnabled: _hourlyConfirmation,
+          minHourlyScore: minHourly,
+          minAverageTradedValue: (minTradedValueCr ?? 0) * 10000000,
+          riskPerTradePct: riskPct,
+          maxOpenPositions: maxPositions,
+          maxPortfolioRiskPct: maxPortfolioRisk,
+          maxHoldingDays: holdingDays,
+          accountEquity: equity,
           marketFilterEnabled: _marketFilter,
         );
 
@@ -738,10 +849,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   label: 'Volume multiplier (x 20-day average)',
                   controller: _volumeMultiplier,
                 ),
+                _NumberField(
+                  label: 'Minimum ATR (% of price)',
+                  controller: _minAtr,
+                ),
+                _NumberField(
+                  label: 'Maximum ATR (% of price)',
+                  controller: _maxAtr,
+                ),
                 _NumberField(label: 'ADX threshold', controller: _adx),
                 _NumberField(
-                    label: 'Minimum score (0-100)',
+                    label: 'Strong-signal score (0-100)',
                     controller: _minScore,
+                    integer: true),
+                _NumberField(
+                    label: 'Watchlist score (0-100)',
+                    controller: _minWatchlist,
+                    integer: true),
+                _NumberField(
+                    label: 'Weak-candidate score (0-100)',
+                    controller: _minWeak,
                     integer: true),
                 _NumberField(
                     label: 'Minimum reward-to-risk',
@@ -758,11 +885,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (bool value) =>
                       setState(() => _marketFilter = value),
                   title: Text(
-                    'Market (Nifty 50) trend filter',
+                    'Strict Nifty regime filter',
                     style: TextStyle(fontSize: 13, color: AppColors.ink),
                   ),
                   subtitle: Text(
-                    'Buys need a bullish Nifty; sells need a bearish Nifty.',
+                    'On: buys need a bullish Nifty and sells a bearish one. Off: '
+                    'buys are blocked only in a strongly bearish regime and sells '
+                    'only in a strongly bullish one.',
                     style: TextStyle(fontSize: 11, color: AppColors.muted),
                   ),
                 ),
@@ -826,6 +955,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: const Text('Restore defaults'),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SectionCard(
+            title: 'Risk and signal classification',
+            subtitle: 'Position size depends on this risk budget, never on the score.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                _NumberField(label: 'Account equity (₹)', controller: _equity),
+                _NumberField(
+                    label: 'Risk per trade (% of equity)', controller: _riskPct),
+                _NumberField(
+                    label: 'Maximum open positions',
+                    controller: _maxPositions,
+                    integer: true),
+                _NumberField(
+                    label: 'Maximum combined open risk (%)',
+                    controller: _maxPortfolioRisk),
+                _NumberField(
+                    label: 'Maximum holding period (sessions)',
+                    controller: _holdingDays,
+                    integer: true),
+                _NumberField(
+                    label: 'Minimum 1H confirmation score (0-20)',
+                    controller: _minHourly,
+                    integer: true),
+                _NumberField(
+                    label: 'Minimum 20-day traded value (₹ crore)',
+                    controller: _minTradedValueCr),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: AppColors.accent,
+                  value: _hourlyConfirmation,
+                  onChanged: (bool value) =>
+                      setState(() => _hourlyConfirmation = value),
+                  title: Text(
+                    'Require 1H entry confirmation',
+                    style: TextStyle(fontSize: 13, color: AppColors.ink),
+                  ),
+                  subtitle: Text(
+                    'Strong signals need a confirmed 1H entry. Off: the daily '
+                    'score alone classifies the signal.',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                ),
+                Text(
+                  'A STRONG signal needs every mandatory filter, the daily '
+                  'score floor, and — when switched on — the 1H confirmation '
+                  'minimum. The score alone never qualifies a trade.',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted),
                 ),
               ],
             ),

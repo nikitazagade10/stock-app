@@ -11,6 +11,7 @@ import '../models/scanner_settings.dart';
 import '../models/stock.dart';
 import '../repositories/market_data_repository.dart';
 import '../repositories/watchlist_repository.dart';
+import '../scanner/market_context.dart';
 import '../services/credential_store.dart';
 import '../services/deep_link_service.dart';
 import '../services/fyers_auth_service.dart';
@@ -141,6 +142,10 @@ class AppState extends ChangeNotifier {
   List<ScanResult> get buyCandidates => _lastScan?.buys ?? const <ScanResult>[];
   List<ScanResult> get sellCandidates =>
       _lastScan?.sells ?? const <ScanResult>[];
+  List<ScanResult> get buyWatchlist =>
+      _lastScan?.buyWatchlist ?? const <ScanResult>[];
+  List<ScanResult> get sellWatchlist =>
+      _lastScan?.sellWatchlist ?? const <ScanResult>[];
   List<ScanResult> get nearMisses =>
       _lastScan?.nearMisses ?? const <ScanResult>[];
 
@@ -401,7 +406,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final List<Stock> symbols = await _repository.marketSymbols();
+      final List<Stock> symbols =
+          await _repository.marketSymbols(limit: _settings.universeSize);
       if (symbols.isEmpty) {
         _lastError = 'The FYERS symbol list could not be loaded.';
         return;
@@ -417,6 +423,7 @@ class AppState extends ChangeNotifier {
       // Start empty: a fresh scan replaces the stored results completely
       // instead of merging yesterday's stocks into today's lists.
       final Map<String, ScanResult> merged = <String, ScanResult>{};
+      final Map<String, String> mergedErrors = <String, String>{};
       final DateTime startedAt = DateTime.now();
       const int batchSize = 20;
       int scored = 0;
@@ -428,7 +435,8 @@ class AppState extends ChangeNotifier {
         final ({
           List<ScanResult> results,
           String trendLabel,
-          DateTime? benchmarkSession
+          DateTime? benchmarkSession,
+          Map<String, String> errors
         }) batch = await _repository.scoreStocks(
           symbols.sublist(start, end),
           settings: _settings,
@@ -437,11 +445,12 @@ class AppState extends ChangeNotifier {
         for (final ScanResult result in batch.results) {
           merged[result.stock.ticker] = result;
         }
+        mergedErrors.addAll(batch.errors);
         scored += end - start;
         _scanProgress = scored / symbols.length;
         _scanStage = 'Scoring $scored of ${symbols.length} symbols…';
         _lastScan = _buildRun(merged, startedAt, marketStatus, batch.trendLabel,
-            batch.benchmarkSession);
+            batch.benchmarkSession, mergedErrors);
         // Checkpoint periodically so a long scan survives an app restart.
         if (scored % (batchSize * 10) == 0) {
           await _storage.saveLastScanJson(_lastScan!.encode());
@@ -482,6 +491,7 @@ class AppState extends ChangeNotifier {
     MarketStatus? marketStatus,
     String trendLabel,
     DateTime? benchmarkSession,
+    Map<String, String> errors,
   ) {
     final List<ScanResult> results = merged.values.toList()
       ..sort((ScanResult a, ScanResult b) {
@@ -489,9 +499,10 @@ class AppState extends ChangeNotifier {
         return b.score.compareTo(a.score);
       });
     final DateTime now = DateTime.now();
+    final List<ScanResult> scored = merged.values.toList();
     return ScanRun(
       results: results,
-      errors: _lastScan?.errors ?? const <String, String>{},
+      errors: errors,
       startedAt: startedAt,
       finishedAt: now,
       marketTrendLabel:
@@ -499,7 +510,16 @@ class AppState extends ChangeNotifier {
       benchmarkLastSession: benchmarkSession ?? _lastScan?.benchmarkLastSession,
       quotesFetchedAt: now,
       marketStatus: marketStatus ?? _lastScan?.marketStatus,
+      marketRegime: _marketRegimeOf(scored) ?? _lastScan?.marketRegime,
+      marketBreadthPct: MarketContext.breadth(scored),
     );
+  }
+
+  String? _marketRegimeOf(List<ScanResult> results) {
+    for (final ScanResult result in results) {
+      if (result.marketRegime != null) return result.marketRegime;
+    }
+    return null;
   }
 
   /// Refreshes only the quotes shown on the dashboard and watchlist.
@@ -531,6 +551,8 @@ class AppState extends ChangeNotifier {
           benchmarkLastSession: run.benchmarkLastSession,
           quotesFetchedAt: DateTime.now(),
           marketStatus: run.marketStatus,
+          marketRegime: run.marketRegime,
+          marketBreadthPct: run.marketBreadthPct,
         );
       }
       _lastError = null;
@@ -607,6 +629,8 @@ class AppState extends ChangeNotifier {
         benchmarkLastSession: previous?.benchmarkLastSession,
         quotesFetchedAt: now,
         marketStatus: previous?.marketStatus,
+        marketRegime: previous?.marketRegime,
+        marketBreadthPct: previous?.marketBreadthPct,
       );
       await _storage.saveLastScanJson(_lastScan!.encode());
       notifyListeners();

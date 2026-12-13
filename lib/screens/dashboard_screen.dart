@@ -130,6 +130,19 @@ class DashboardScreen extends StatelessWidget {
                     ),
                   ]),
                   _LiveSymbolsLine(count: state.liveSymbolCount),
+                  if (state.lastScan?.marketRegime != null ||
+                      state.lastScan?.marketBreadthPct != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Regime: ${state.lastScan?.marketRegime ?? 'unknown'} · '
+                      'Breadth: '
+                      '${state.lastScan?.marketBreadthPct == null ? '—' : '${state.lastScan!.marketBreadthPct!.toStringAsFixed(0)}% above EMA50'}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
                   if (state.lastScan != null &&
                       state.lastScan!.benchmarkLastSession != null) ...<Widget>[
                     const SizedBox(height: 10),

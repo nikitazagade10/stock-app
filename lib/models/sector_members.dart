@@ -1,3 +1,4 @@
+import 'market_index.dart';
 import 'scan_result.dart';
 
 /// NSE sectoral index -> constituent symbols (plain NSE symbols, no series).
@@ -164,6 +165,25 @@ const Map<String, List<String>> sectorMembers = <String, List<String>>{
     'NDTV',
   ],
 };
+
+/// Sector index ticker that contains [ticker] (`NSE:TCS-EQ`), or null.
+String? sectorOfTicker(String ticker) {
+  final String upper = ticker.toUpperCase();
+  for (final MapEntry<String, List<String>> entry in sectorMembers.entries) {
+    for (final String symbol in entry.value) {
+      if (upper == 'NSE:$symbol-EQ'.toUpperCase()) return entry.key;
+    }
+  }
+  return null;
+}
+
+/// Display name for a sector index ticker.
+String? sectorName(String sectorTicker) {
+  for (final MarketIndex index in MarketIndex.sectors) {
+    if (index.ticker == sectorTicker) return index.name;
+  }
+  return null;
+}
 
 /// Stocks of [sectorTicker] trading on the [bullish] side, best score first.
 ///

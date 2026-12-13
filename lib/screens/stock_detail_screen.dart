@@ -111,24 +111,41 @@ class StockDetailScreen extends StatelessWidget {
                     runSpacing: 5,
                     children: <Widget>[
                       SignalPill(
-                        label: isBuy
-                            ? 'STRONG BUY CANDIDATE'
-                            : 'STRONG SELL CANDIDATE',
-                        color: tone,
-                        background: toneSoft,
-                      ),
-                      SignalPill(
-                        label: result.isStrong ? 'SIGNAL' : 'NO SIGNAL',
+                        label: result.statusLabel,
                         color: result.isStrong ? tone : AppColors.muted,
                         background:
                             result.isStrong ? toneSoft : AppColors.background,
                       ),
                       SignalPill(
-                        label: 'SCORE ${result.score}',
+                        label: 'BUY ${result.buyScore ?? result.score}',
                         color: AppColors.muted,
                         background: AppColors.background,
                       ),
+                      SignalPill(
+                        label: 'SELL ${result.sellScore ?? result.score}',
+                        color: AppColors.muted,
+                        background: AppColors.background,
+                      ),
+                      SignalPill(
+                        label: result.hourlyScore == null
+                            ? '1H PENDING'
+                            : '1H ${result.hourlyScore}/20',
+                        color: result.hourlyScore == null
+                            ? AppColors.muted
+                            : (result.hourlyScore! >= 15
+                                ? tone
+                                : AppColors.warning),
+                        background: AppColors.background,
+                      ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Market regime: ${result.marketRegime ?? 'unknown'}'
+                    '${result.sector == null ? '' : ' · Sector: ${result.sector}'}'
+                    '${result.sectorStrength == null ? '' : ' (${formatSigned(result.sectorStrength)} pts vs Nifty)'}'
+                    '${result.marketBreadthPct == null ? '' : ' · Breadth ${result.marketBreadthPct!.toStringAsFixed(0)}%'}',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
                   ),
                   const SizedBox(height: 14),
                   LevelPanel(setup: setup, tone: tone),
@@ -166,6 +183,86 @@ class StockDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           SectionCard(
+            title: 'Mandatory filters',
+            subtitle: result.failedFilters.isEmpty
+                ? 'All mandatory filters passed for this direction.'
+                : '${result.failedFilters.length} filter(s) failed; the stock is not a qualified signal.',
+            child: result.filters.isEmpty
+                ? Text(
+                    'Filters were not evaluated for this symbol.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted),
+                  )
+                : Column(
+                    children: result.filters
+                        .map((FilterCheck filter) => Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Icon(
+                                    filter.passed
+                                        ? Icons.check_circle
+                                        : Icons.cancel,
+                                    size: 15,
+                                    color: filter.passed
+                                        ? AppColors.bullish
+                                        : AppColors.bearish,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          filter.label,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.ink,
+                                          ),
+                                        ),
+                                        Text(
+                                          filter.detail,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.muted,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ))
+                        .toList(),
+                  ),
+          ),
+          if (result.hourlyScore != null || result.hourlyNote != null) ...<Widget>[
+            const SizedBox(height: 12),
+            SectionCard(
+              title: '1H entry confirmation',
+              subtitle: result.hourlyTimestamp == null
+                  ? 'Completed hourly candles only.'
+                  : 'Last completed 1H candle: ${formatDateTime(result.hourlyTimestamp)}',
+              trailing: StatusPill(
+                label: '${result.hourlyScore ?? 0}/20',
+                color: (result.hourlyScore ?? 0) >= 15
+                    ? AppColors.bullish
+                    : AppColors.warning,
+              ),
+              child: result.hourlyFactors.isEmpty
+                  ? Text(
+                      result.hourlyNote ??
+                          'No hourly confirmation was computed.',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted),
+                    )
+                  : ScoreBreakdown(factors: result.hourlyFactors),
+            ),
+          ],
+          const SizedBox(height: 12),
+          SectionCard(
             title: 'Chart',
             subtitle: 'Candles with EMA 20/50/200, volume and RSI 14, from the '
                 'daily candles cached for this symbol.',
@@ -179,7 +276,7 @@ class StockDetailScreen extends StatelessWidget {
           if (result.warnings.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             SectionCard(
-              title: 'Why this is not a strong signal',
+              title: 'Why this is not a qualified signal',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: result.warnings
@@ -235,13 +332,39 @@ class StockDetailScreen extends StatelessWidget {
                         color: AppColors.bearish,
                       ),
                       _SetupRow(
-                        label: 'Target',
+                        label: 'Target 1',
                         value: formatPrice(setup.target),
                         color: AppColors.bullish,
                       ),
+                      if (setup.target2 != null)
+                        _SetupRow(
+                          label: 'Target 2',
+                          value: formatPrice(setup.target2),
+                          color: AppColors.bullish,
+                        ),
                       _SetupRow(
                         label: 'Reward-to-risk',
                         value: '${setup.rewardRisk.toStringAsFixed(2)}R',
+                      ),
+                      _SetupRow(
+                        label: 'Entry source',
+                        value: setup.entrySource,
+                      ),
+                      _SetupRow(
+                        label: 'Position size',
+                        value: result.positionSize == null
+                            ? 'below the risk budget'
+                            : '${result.positionSize!.toStringAsFixed(0)} shares',
+                      ),
+                      _SetupRow(
+                        label: 'Risk at stop',
+                        value: result.riskAmount == null
+                            ? '—'
+                            : '₹${formatPrice(result.riskAmount)}',
+                      ),
+                      _SetupRow(
+                        label: 'Maximum holding',
+                        value: '${state.settings.maxHoldingDays} sessions',
                       ),
                       _SetupRow(
                           label: 'ATR(14)', value: formatPrice(setup.atr)),
@@ -260,12 +383,33 @@ class StockDetailScreen extends StatelessWidget {
                 _SetupRow(
                     label: 'Close',
                     value: formatPrice(result.metrics['close'])),
+                _SetupRow(
+                  label: 'EMA20 / EMA50 / EMA200',
+                  value: '${_num(result.metrics['emaShort'])} / '
+                      '${_num(result.metrics['emaMedium'])} / '
+                      '${_num(result.metrics['emaLong'])}',
+                ),
+                _SetupRow(
+                  label: 'Breakout / breakdown level',
+                  value: isBuy
+                      ? formatPrice(result.metrics['priorHigh'])
+                      : formatPrice(result.metrics['priorLow']),
+                ),
                 _SetupRow(label: 'RSI', value: _num(result.metrics['rsi'])),
                 _SetupRow(label: 'ADX(14)', value: _num(result.metrics['adx'])),
                 _SetupRow(
                   label: '+DI / -DI',
                   value:
                       '${_num(result.metrics['plusDi'])} / ${_num(result.metrics['minusDi'])}',
+                ),
+                _SetupRow(
+                  label: 'MACD histogram',
+                  value: result.metrics['macdHistogram'] == null
+                      ? '—'
+                      : result.metrics['macdHistogram']!.toStringAsFixed(2),
+                  color: (result.metrics['macdHistogram'] ?? 0) >= 0
+                      ? AppColors.bullish
+                      : AppColors.bearish,
                 ),
                 _SetupRow(
                   label: 'Relative volume',
@@ -282,6 +426,16 @@ class StockDetailScreen extends StatelessWidget {
                   label: 'RS vs Nifty (20d / 60d)',
                   value: '${formatSigned(result.metrics['rsShort'])} / '
                       '${formatSigned(result.metrics['rsLong'])} pts',
+                ),
+                _SetupRow(
+                  label: 'Average traded value (20d)',
+                  value: result.metrics['averageTradedValue'] == null
+                      ? '—'
+                      : '₹${formatPrice(result.metrics['averageTradedValue'])}',
+                ),
+                _SetupRow(
+                  label: 'Data timestamp',
+                  value: formatDateTime(result.dataTimestamp),
                 ),
               ],
             ),

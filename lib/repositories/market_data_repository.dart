@@ -6,26 +6,12 @@ import '../models/market_index.dart';
 import '../models/scan_result.dart';
 import '../models/scanner_settings.dart';
 import '../models/stock.dart';
+import '../models/sector_members.dart';
 import '../scanner/indicator_calculator.dart';
+import '../scanner/market_context.dart';
 import '../scanner/stock_scanner.dart';
-import '../services/fyers_auth_service.dart';
 import '../services/fyers_market_data_service.dart';
 import '../services/local_storage_service.dart';
-
-/// Progress of a running scan.
-class ScanProgress {
-  const ScanProgress({
-    required this.completed,
-    required this.total,
-    this.currentSymbol,
-  });
-
-  final int completed;
-  final int total;
-  final String? currentSymbol;
-
-  double get fraction => total == 0 ? 0 : completed / total;
-}
 
 /// Result of one scan pass over the universe.
 class ScanRun {
@@ -38,6 +24,8 @@ class ScanRun {
     this.benchmarkLastSession,
     this.quotesFetchedAt,
     this.marketStatus,
+    this.marketRegime,
+    this.marketBreadthPct,
   });
 
   final List<ScanResult> results;
@@ -52,6 +40,12 @@ class ScanRun {
   final DateTime? quotesFetchedAt;
   final MarketStatus? marketStatus;
 
+  /// Nifty regime at scan time (`bullish`, `bearish`, `neutral`, `unknown`).
+  final String? marketRegime;
+
+  /// Percentage of scanned stocks above their EMA50.
+  final double? marketBreadthPct;
+
   List<ScanResult> get buys => results
       .where((ScanResult r) =>
           r.status == ScanStatus.candidate && r.direction == ScanDirection.buy)
@@ -61,6 +55,20 @@ class ScanRun {
   List<ScanResult> get sells => results
       .where((ScanResult r) =>
           r.status == ScanStatus.candidate && r.direction == ScanDirection.sell)
+      .toList()
+    ..sort((ScanResult a, ScanResult b) => b.score.compareTo(a.score));
+
+  /// Scored stocks that still wait for the 1H entry or the 80-point floor.
+  /// They pass the daily filters but are not signals yet.
+  List<ScanResult> get buyWatchlist => results
+      .where((ScanResult r) =>
+          r.status == ScanStatus.watchlist && r.direction == ScanDirection.buy)
+      .toList()
+    ..sort((ScanResult a, ScanResult b) => b.score.compareTo(a.score));
+
+  List<ScanResult> get sellWatchlist => results
+      .where((ScanResult r) =>
+          r.status == ScanStatus.watchlist && r.direction == ScanDirection.sell)
       .toList()
     ..sort((ScanResult a, ScanResult b) => b.score.compareTo(a.score));
 
@@ -84,6 +92,8 @@ class ScanRun {
         'benchmarkLastSession': benchmarkLastSession?.millisecondsSinceEpoch,
         'quotesFetchedAt': quotesFetchedAt?.millisecondsSinceEpoch,
         'marketStatus': marketStatus?.toJson(),
+        if (marketRegime != null) 'marketRegime': marketRegime,
+        if (marketBreadthPct != null) 'marketBreadthPct': marketBreadthPct,
       };
 
   String encode() => jsonEncode(toJson());
@@ -125,6 +135,8 @@ class ScanRun {
         marketStatus: status is Map<String, dynamic>
             ? MarketStatus.fromJson(status)
             : null,
+        marketRegime: decoded['marketRegime'] as String?,
+        marketBreadthPct: (decoded['marketBreadthPct'] as num?)?.toDouble(),
       );
     } catch (_) {
       return null;
@@ -148,19 +160,26 @@ class MarketDataRepository {
   MarketDataRepository({
     required FyersMarketDataService api,
     required LocalStorageService storage,
-    required FyersAuthService auth,
     StockScanner scanner = const StockScanner(),
   })  : _api = api,
         _storage = storage,
-        _auth = auth,
         _scanner = scanner;
 
   final FyersMarketDataService _api;
   final LocalStorageService _storage;
-  final FyersAuthService _auth;
   final StockScanner _scanner;
 
   static const Duration _cacheTtl = Duration(hours: 6);
+
+  /// Hourly series are large, so they stay in memory for the session instead
+  /// of going into shared preferences.
+  final Map<String, ({List<Candle> candles, DateTime fetchedAt})> _hourlyCache =
+      <String, ({List<Candle> candles, DateTime fetchedAt})>{};
+  static const Duration _hourlyTtl = Duration(hours: 6);
+
+  /// Sector index candles for context, fetched at most once per six hours.
+  final Map<String, ({List<Candle> candles, DateTime fetchedAt})> _sectorCache =
+      <String, ({List<Candle> candles, DateTime fetchedAt})>{};
 
   /// Candles for [stock], from cache when fresh, otherwise from FYERS.
   ///
@@ -177,6 +196,80 @@ class MarketDataRepository {
       await _storage.saveChartSeries(stock.ticker, data.candles);
     }
     return data;
+  }
+
+  /// Completed hourly candles for [stock], cached in memory for six hours.
+  ///
+  /// Only symbols that already passed the daily filters reach this call, so a
+  /// scan pays for 1H data on a few names, not on the whole universe.
+  Future<List<Candle>> hourlyFor(
+    Stock stock, {
+    bool forceRefresh = false,
+  }) async {
+    final ({List<Candle> candles, DateTime fetchedAt})? cached =
+        _hourlyCache[stock.ticker];
+    final bool fresh = cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < _hourlyTtl &&
+        cached.candles.isNotEmpty;
+    if (fresh && !forceRefresh) return cached.candles;
+    try {
+      final DateTime to = DateTime.now();
+      final DateTime from =
+          to.subtract(const Duration(days: AppConfig.hourlyHistoryDays));
+      final List<Candle> candles =
+          await _api.fetchHourlyCandles(stock.ticker, from: from, to: to);
+      if (candles.isNotEmpty) {
+        _hourlyCache[stock.ticker] = (candles: candles, fetchedAt: DateTime.now());
+      }
+      return candles;
+    } on FyersApiException {
+      if (cached != null && cached.candles.isNotEmpty) return cached.candles;
+      rethrow;
+    }
+  }
+
+  /// 20-session relative strength of each sector index versus Nifty.
+  ///
+  /// Context only by default; the score engine can make it a filter. The ten
+  /// index histories are cached in memory for six hours.
+  Future<Map<String, double>> fetchSectorStrength(
+    List<Candle> benchmark, {
+    bool forceRefresh = false,
+  }) async {
+    final Map<String, double> strength = <String, double>{};
+    if (benchmark.isEmpty) return strength;
+    for (final MarketIndex index in MarketIndex.sectors) {
+      try {
+        final ({List<Candle> candles, DateTime fetchedAt})? cached =
+            _sectorCache[index.ticker];
+        final bool fresh = cached != null &&
+            DateTime.now().difference(cached.fetchedAt) < _cacheTtl &&
+            cached.candles.isNotEmpty;
+        List<Candle> candles;
+        if (fresh && !forceRefresh) {
+          candles = cached.candles;
+        } else {
+          final DateTime to = DateTime.now();
+          final DateTime from = to.subtract(const Duration(days: 150));
+          candles = await _api.fetchDailyCandles(index.ticker, from: from, to: to);
+          if (candles.isNotEmpty) {
+            _sectorCache[index.ticker] =
+                (candles: candles, fetchedAt: DateTime.now());
+          } else if (cached != null) {
+            candles = cached.candles;
+          }
+        }
+        final double? value = MarketContext.sectorStrength(
+          sectorCandles: candles,
+          benchmarkCandles: benchmark,
+        );
+        if (value != null) strength[index.ticker] = value;
+      } on FyersApiException catch (error) {
+        if (error.authExpired) rethrow;
+        // Sector context is optional; a missing index must not stop the scan.
+      }
+    }
+    return strength;
   }
 
   Future<({List<Candle> candles, bool fromCache, DateTime? fetchedAt})>
@@ -350,11 +443,18 @@ class MarketDataRepository {
       return all.take(limit).toList();
     }
 
+    // Rank by today's traded value as a fast liquidity pre-filter. The scan
+    // then applies the 20-session average traded value and volume check, so a
+    // single unusually busy day cannot put a thin stock into the universe.
+    double tradedValue(Stock s) {
+      final StockQuote? quote = quotes[s.ticker];
+      return quote == null ? 0 : quote.lastPrice * quote.volume;
+    }
+
     final List<Stock> ranked = all
-        .where((Stock s) => (quotes[s.ticker]?.volume ?? 0) > 0)
+        .where((Stock s) => tradedValue(s) > 0)
         .toList()
-      ..sort((Stock a, Stock b) =>
-          quotes[b.ticker]!.volume.compareTo(quotes[a.ticker]!.volume));
+      ..sort((Stock a, Stock b) => tradedValue(b).compareTo(tradedValue(a)));
     if (ranked.isEmpty) return all.take(limit).toList();
     return ranked.take(limit).toList();
   }
@@ -378,12 +478,17 @@ class MarketDataRepository {
     return symbols;
   }
 
-  /// Scores a batch of symbols, sharing one quote request and one benchmark.
+  /// Scores a batch of symbols, sharing one quote request, one benchmark and
+  /// one 1H confirmation pass.
+  ///
+  /// Returns per-symbol errors so a failing name is reported instead of being
+  /// dropped silently.
   Future<
       ({
         List<ScanResult> results,
         String trendLabel,
-        DateTime? benchmarkSession
+        DateTime? benchmarkSession,
+        Map<String, String> errors
       })> scoreStocks(
     List<Stock> stocks, {
     required ScannerSettings settings,
@@ -393,13 +498,26 @@ class MarketDataRepository {
       return (
         results: const <ScanResult>[],
         trendLabel: '',
-        benchmarkSession: null
+        benchmarkSession: null,
+        errors: const <String, String>{}
       );
     }
     final List<Candle> benchmark =
         await _candlesForBenchmark(forceRefresh: forceRefresh);
     final (String trendLabel, DateTime? benchmarkSession) =
         _marketTrend(benchmark, settings);
+
+    Map<String, double> sectorStrength = <String, double>{};
+    if (settings.sectorContextEnabled) {
+      try {
+        sectorStrength = await fetchSectorStrength(
+          benchmark,
+          forceRefresh: forceRefresh,
+        );
+      } catch (_) {
+        sectorStrength = <String, double>{};
+      }
+    }
 
     Map<String, StockQuote> quotes = <String, StockQuote>{};
     try {
@@ -410,6 +528,11 @@ class MarketDataRepository {
     }
 
     final List<ScanResult> results = <ScanResult>[];
+    final Map<String, Stock> byTicker = <String, Stock>{
+      for (final Stock stock in stocks) stock.ticker: stock,
+    };
+    final Map<String, String> errors = <String, String>{};
+
     for (final Stock stock in stocks) {
       await _pace();
       try {
@@ -418,25 +541,81 @@ class MarketDataRepository {
           bool fromCache,
           DateTime? fetchedAt
         }) data = await candlesFor(stock, forceRefresh: forceRefresh);
+        final String? stockSector = sectorOfTicker(stock.ticker);
         results.add(_scanner.scan(
           stock: stock,
           candles: data.candles,
           benchmarkCandles: benchmark,
           settings: settings,
           quote: quotes[stock.ticker],
+          sector:
+              stockSector == null ? null : sectorName(stockSector),
+          sectorStrength:
+              stockSector == null ? null : sectorStrength[stockSector],
           now: DateTime.now(),
         ));
       } on FyersApiException catch (error) {
         if (error.authExpired) rethrow;
-        // One unusable symbol must not stop a market-wide scan.
-      } catch (_) {
-        // Skip this symbol and continue with the batch.
+        errors[stock.ticker] = error.message;
+      } catch (error) {
+        errors[stock.ticker] = 'Unexpected error: $error';
       }
     }
+
+    // ---- 1H confirmation pass --------------------------------------------
+    // Only names that cleared every daily filter and the weak-score floor are
+    // worth one extra hourly request.
+    if (settings.hourlyConfirmationEnabled) {
+      for (int i = 0; i < results.length; i++) {
+        final ScanResult result = results[i];
+        if (!result.passesFilters ||
+            result.score < settings.minScoreWeak ||
+            result.status != ScanStatus.watchlist) {
+          continue;
+        }
+        final Stock? stock = byTicker[result.stock.ticker];
+        if (stock == null) continue;
+        try {
+          await _pace();
+          final List<Candle> hourly = await hourlyFor(stock);
+          if (hourly.isEmpty) {
+            // The scan still runs, so the result carries a clear warning and
+            // the card keeps showing the check as pending.
+            errors[stock.ticker] =
+                'No hourly candles returned for the 1H confirmation.';
+          }
+          final ({
+            List<Candle> candles,
+            bool fromCache,
+            DateTime? fetchedAt
+          }) daily = await candlesFor(stock);
+          final String? stockSector = sectorOfTicker(stock.ticker);
+          results[i] = _scanner.scan(
+            stock: stock,
+            candles: daily.candles,
+            benchmarkCandles: benchmark,
+            settings: settings,
+            quote: quotes[stock.ticker],
+            hourlyCandles: hourly,
+            sector: stockSector == null ? null : sectorName(stockSector),
+            sectorStrength:
+                stockSector == null ? null : sectorStrength[stockSector],
+            now: DateTime.now(),
+          );
+        } on FyersApiException catch (error) {
+          if (error.authExpired) rethrow;
+          errors[result.stock.ticker] = '1H confirmation failed: ${error.message}';
+        } catch (error) {
+          errors[result.stock.ticker] = '1H confirmation failed: $error';
+        }
+      }
+    }
+
     return (
       results: results,
       trendLabel: trendLabel,
       benchmarkSession: benchmarkSession,
+      errors: errors,
     );
   }
 
@@ -464,7 +643,7 @@ class MarketDataRepository {
       quote = null; // the score is still useful without a live quote
     }
 
-    return _scanner.scan(
+    final ScanResult daily = _scanner.scan(
       stock: stock,
       candles: data.candles,
       benchmarkCandles: benchmark,
@@ -472,114 +651,28 @@ class MarketDataRepository {
       quote: quote,
       now: DateTime.now(),
     );
-  }
-
-  /// Runs a full scan over the configured universe plus [extraStocks]
-  /// (the watchlist, so every watched symbol shows a fresh score).
-  Future<ScanRun> runScan({
-    required ScannerSettings settings,
-    List<Stock> extraStocks = const <Stock>[],
-    bool forceRefresh = false,
-    void Function(ScanProgress progress)? onProgress,
-  }) async {
-    final String? token = await _auth.storedToken();
-    if (token == null) {
-      throw FyersApiException(
-        'Not connected to FYERS. Connect in Settings to load market data.',
-        authExpired: true,
-      );
-    }
-
-    final DateTime startedAt = DateTime.now();
-    final Map<String, Stock> stocks = <String, Stock>{};
-    for (final String ticker in settings.universe) {
-      final Stock stock = Stock.fromTicker(ticker);
-      stocks[stock.ticker] = stock;
-    }
-    for (final Stock stock in extraStocks) {
-      stocks[stock.ticker] = stock;
-    }
-    final List<Stock> ordered = stocks.values.toList();
-
-    final List<Candle> benchmark =
-        await _candlesForBenchmark(forceRefresh: forceRefresh);
-    final (String trendLabel, DateTime? benchmarkSession) =
-        _marketTrend(benchmark, settings);
-
-    Map<String, StockQuote> quotes = <String, StockQuote>{};
-    DateTime? quotesFetchedAt;
-    MarketStatus? marketStatus;
-    final Map<String, String> errors = <String, String>{};
-
-    try {
-      quotes = await refreshQuotes(ordered.map((Stock s) => s.ticker).toList());
-      if (quotes.isNotEmpty) quotesFetchedAt = DateTime.now();
-    } on FyersApiException catch (error) {
-      if (error.authExpired) rethrow;
-      errors['quotes'] = error.message;
+    if (!settings.hourlyConfirmationEnabled ||
+        daily.status != ScanStatus.watchlist ||
+        !daily.passesFilters) {
+      return daily;
     }
     try {
-      marketStatus = await fetchMarketStatus();
-    } on FyersApiException {
-      marketStatus = null;
-    }
-
-    final List<ScanResult> results = <ScanResult>[];
-    int completed = 0;
-    for (final Stock stock in ordered) {
-      onProgress?.call(ScanProgress(
-        completed: completed,
-        total: ordered.length,
-        currentSymbol: stock.displaySymbol,
-      ));
-      try {
-        await _pace();
-        final ({
-          List<Candle> candles,
-          bool fromCache,
-          DateTime? fetchedAt
-        }) data = await candlesFor(stock, forceRefresh: forceRefresh);
-        results.add(_scanner.scan(
-          stock: stock,
-          candles: data.candles,
-          benchmarkCandles: benchmark,
-          settings: settings,
-          quote: quotes[stock.ticker],
-          now: DateTime.now(),
-        ));
-      } on FyersApiException catch (error) {
-        if (error.authExpired) rethrow;
-        // An unknown symbol is not a scan problem — just skip it quietly.
-        if (_isInvalidSymbol(error.message)) {
-          errors[stock.ticker] = 'Symbol not recognised by FYERS: $error';
-        } else {
-          errors[stock.ticker] = error.message;
-        }
-      } catch (error) {
-        errors[stock.ticker] = 'Unexpected error: $error';
-      }
-      completed++;
-      // Stay polite with the FYERS data rate limits between symbols.
       await _pace();
+      final List<Candle> hourly =
+          await hourlyFor(stock, forceRefresh: forceRefresh);
+      if (hourly.isEmpty) return daily;
+      return _scanner.scan(
+        stock: stock,
+        candles: data.candles,
+        benchmarkCandles: benchmark,
+        settings: settings,
+        quote: quote,
+        hourlyCandles: hourly,
+        now: DateTime.now(),
+      );
+    } on FyersApiException {
+      return daily;
     }
-    onProgress
-        ?.call(ScanProgress(completed: ordered.length, total: ordered.length));
-
-    results.sort((ScanResult a, ScanResult b) {
-      if (a.isStrong != b.isStrong) return a.isStrong ? -1 : 1;
-      return b.score.compareTo(a.score);
-    });
-
-    return ScanRun(
-      results: results,
-      errors: errors,
-      startedAt: startedAt,
-      finishedAt: DateTime.now(),
-      marketTrendLabel: trendLabel,
-      benchmarkLastSession: benchmarkSession,
-      quotesFetchedAt: quotesFetchedAt,
-      marketStatus: marketStatus,
-    );
   }
 
   /// Request pacing for the Standard plan's 50 requests/minute data limit.
@@ -593,10 +686,6 @@ class MarketDataRepository {
     await Future<void>.delayed(_requestPace);
   }
 
-  bool _isInvalidSymbol(String message) {
-    return message.toLowerCase().contains('invalid symbol') ||
-        message.toLowerCase().contains('invalid symbol provided');
-  }
 
   Future<List<Candle>> _candlesForBenchmark(
       {required bool forceRefresh}) async {

@@ -1,44 +1,228 @@
 import 'dart:convert';
 
-/// User-configurable thresholds for the scanner.
+/// User-configurable thresholds for the V4 swing strategy.
+///
+/// Every number the strategy uses at run time lives here, so the same build can
+/// run the live scanner, the backtest and the tests with different profiles
+/// without touching source code.
 class ScannerSettings {
   const ScannerSettings({
     this.rsiPeriod = 14,
-    this.rsiMin = 50,
-    this.rsiMax = 75,
+    this.rsiMin = 52,
+    this.rsiMax = 68,
+    this.rsiGateMin = 50,
+    this.rsiGateMax = 80,
+    this.rsiSellMin = 32,
+    this.rsiSellMax = 48,
+    this.rsiSellGateMin = 25,
+    this.rsiSellGateMax = 50,
     this.emaShort = 20,
     this.emaMedium = 50,
     this.emaLong = 200,
+    this.slopeLookback = 5,
     this.rsShortLookback = 20,
     this.rsLongLookback = 60,
     this.breakoutLookback = 20,
+    this.atrPeriod = 14,
+    this.volumeLookback = 20,
     this.volumeMultiplier = 1.5,
-    this.adxThreshold = 25,
-    this.minScore = 60,
+    this.volumeStrongMultiplier = 2.0,
+    this.volatilityFilterEnabled = true,
+    this.minAtrPct = 1.0,
+    this.maxAtrPct = 8.0,
+    this.adxThreshold = 20,
+    this.adxScoreThreshold = 25,
+    this.minScoreStrong = 80,
+    this.minScoreWatchlist = 70,
+    this.minScoreWeak = 60,
     this.minRewardRisk = 2.0,
-    this.marketFilterEnabled = true,
+    this.preferredRewardRisk = 2.5,
+    this.maxStopDistancePct = 10,
+    this.requireStructureStop = true,
+    this.target2Enabled = true,
+    this.marketFilterEnabled = false,
+    this.marketRegimeFilterEnabled = true,
+    this.sectorContextEnabled = true,
+    this.sectorFilterEnabled = false,
+    this.breadthContextEnabled = true,
+    this.liquidityEnabled = true,
+    this.minAverageTradedValue = 50000000,
+    this.minAverageVolume = 100000,
+    this.universeSize = 120,
     this.maxStaleDays = 4,
+    this.hourlyConfirmationEnabled = true,
+    this.minHourlyScore = 15,
+    this.hourlyRsiBuyMin = 52,
+    this.hourlyRsiBuyMax = 70,
+    this.hourlyRsiSellMin = 30,
+    this.hourlyRsiSellMax = 48,
+    this.hourlyAdxThreshold = 20,
+    this.hourlyVolumeMultiplier = 1.2,
+    this.riskPerTradePct = 0.5,
+    this.maxOpenPositions = 3,
+    this.maxPortfolioRiskPct = 1.5,
+    this.maxHoldingDays = 10,
+    this.accountEquity = 100000,
+    this.trailingStopEnabled = true,
+    this.trailingAtrMultiple = 2.0,
+    this.brokeragePerOrder = 20,
+    this.slippageBps = 5,
+    this.sttPct = 0.1,
+    this.exchangeChargePct = 0.00325,
+    this.sebiChargePct = 0.0001,
+    this.gstPct = 18,
+    this.stampDutyPct = 0.015,
     this.universe = defaultUniverse,
     this.themeMode = themeSystem,
   });
 
+  // ---- Indicator periods --------------------------------------------------
   final int rsiPeriod;
+
+  /// RSI band that earns momentum points in the legacy strategy (BUY).
+  ///
+  /// V4 scores RSI against the mandatory filter band, so a saved narrow band
+  /// cannot take points away from a setup the filter accepts.
   final double rsiMin;
   final double rsiMax;
+
+  /// RSI band required by the mandatory BUY filter.
+  final double rsiGateMin;
+  final double rsiGateMax;
+
+  /// RSI band that earns momentum points in the legacy strategy (SELL).
+  final double rsiSellMin;
+  final double rsiSellMax;
+
+  /// RSI band required by the mandatory SELL filter.
+  final double rsiSellGateMin;
+  final double rsiSellGateMax;
+
   final int emaShort;
   final int emaMedium;
   final int emaLong;
+
+  /// Sessions used to decide whether an EMA is rising or falling.
+  final int slopeLookback;
+
   final int rsShortLookback;
   final int rsLongLookback;
   final int breakoutLookback;
+  final int atrPeriod;
+  final int volumeLookback;
+
+  /// Volume multiple required by the mandatory filter.
   final double volumeMultiplier;
+
+  /// Volume multiple that earns the full volume block.
+  final double volumeStrongMultiplier;
+
+  /// Reject setups whose ATR sits outside the volatility band below.
+  final bool volatilityFilterEnabled;
+
+  /// Minimum ATR as a percent of the close (default 1%).
+  final double minAtrPct;
+
+  /// Maximum ATR as a percent of the close (default 8%).
+  final double maxAtrPct;
+
+  /// ADX level required by the mandatory filter.
   final double adxThreshold;
-  final int minScore;
+
+  /// Legacy field. Momentum points now follow [adxThreshold], so a setup the
+  /// ADX filter accepts always keeps its ADX points.
+  final double adxScoreThreshold;
+
+  // ---- Classification -----------------------------------------------------
+  /// Daily score needed for a STRONG signal.
+  final int minScoreStrong;
+
+  /// Daily score needed to appear as a watchlist signal.
+  final int minScoreWatchlist;
+
+  /// Daily score below which a setup is rejected outright.
+  final int minScoreWeak;
+
+  /// Minimum reward-to-risk for a qualified signal.
   final double minRewardRisk;
+  final double preferredRewardRisk;
+
+  /// Maximum stop distance as a percentage of the entry price.
+  final double maxStopDistancePct;
+
+  /// When true a setup without a valid structure stop is rejected.
+  final bool requireStructureStop;
+
+  /// When true Target 2 is reported beside Target 1.
+  final bool target2Enabled;
+
+  // ---- Context and universe ----------------------------------------------
+  /// Legacy switch: reject BUY when Nifty is not bullish, SELL when not bearish.
   final bool marketFilterEnabled;
 
-  /// A completed session older than this many calendar days is "stale".
+  /// V4 regime filter: reject BUY in a strongly bearish regime and SELL in a
+  /// strongly bullish regime. A neutral regime is allowed.
+  final bool marketRegimeFilterEnabled;
+
+  /// Fetch sector strength as ranking context.
+  final bool sectorContextEnabled;
+
+  /// Reject setups whose sector points the wrong way. Off by default until the
+  /// backtest shows an edge.
+  final bool sectorFilterEnabled;
+
+  /// Report market breadth from the scanned universe.
+  final bool breadthContextEnabled;
+
+  final bool liquidityEnabled;
+
+  /// Minimum 20-day average traded value in rupees (default 5 crore).
+  final double minAverageTradedValue;
+
+  /// Minimum 20-day average volume in shares.
+  final double minAverageVolume;
+
+  /// How many of the most liquid NSE cash symbols are deep-scanned.
+  final int universeSize;
+
   final int maxStaleDays;
+
+  // ---- 1H entry confirmation ---------------------------------------------
+  final bool hourlyConfirmationEnabled;
+  final int minHourlyScore;
+  final double hourlyRsiBuyMin;
+  final double hourlyRsiBuyMax;
+  final double hourlyRsiSellMin;
+  final double hourlyRsiSellMax;
+  final double hourlyAdxThreshold;
+  final double hourlyVolumeMultiplier;
+
+  // ---- Risk ---------------------------------------------------------------
+  /// Account risk per trade, percent of equity (default 0.5%).
+  final double riskPerTradePct;
+  final int maxOpenPositions;
+
+  /// Combined open risk as a percent of equity (default 1.5%).
+  final double maxPortfolioRiskPct;
+
+  final int maxHoldingDays;
+
+  /// Account equity used to size positions.
+  final double accountEquity;
+
+  final bool trailingStopEnabled;
+  final double trailingAtrMultiple;
+
+  // ---- Transaction costs --------------------------------------------------
+  final double brokeragePerOrder;
+  final double slippageBps;
+
+  /// Securities transaction tax, percent, on the sell side only.
+  final double sttPct;
+  final double exchangeChargePct;
+  final double sebiChargePct;
+  final double gstPct;
+  final double stampDutyPct;
 
   final List<String> universe;
 
@@ -58,7 +242,16 @@ class ScannerSettings {
   static const int macdFast = 12;
   static const int macdSlow = 26;
   static const int macdSignal = 9;
-  static const int atrPeriod = 14;
+  static const int adxPeriod = 14;
+
+  /// Sessions of daily history required before a score is produced.
+  static const int structureLookback = 120;
+
+  /// Completed hourly candles required before the 1H confirmation is scored.
+  static const int hourlyWarmup = 120;
+
+  /// Short alias used by older call sites and tests: the strong-signal floor.
+  int get minScore => minScoreStrong;
 
   static const List<String> defaultUniverse = [
     'NSE:RELIANCE-EQ',
@@ -93,22 +286,74 @@ class ScannerSettings {
     'NSE:DMART-EQ',
   ];
 
+  /// All fields that do not have a dedicated copyWith argument.
   ScannerSettings copyWith({
     int? rsiPeriod,
     double? rsiMin,
     double? rsiMax,
+    double? rsiGateMin,
+    double? rsiGateMax,
+    double? rsiSellMin,
+    double? rsiSellMax,
+    double? rsiSellGateMin,
+    double? rsiSellGateMax,
     int? emaShort,
     int? emaMedium,
     int? emaLong,
+    int? slopeLookback,
     int? rsShortLookback,
     int? rsLongLookback,
     int? breakoutLookback,
+    int? atrPeriod,
+    int? volumeLookback,
     double? volumeMultiplier,
+    double? volumeStrongMultiplier,
+    bool? volatilityFilterEnabled,
+    double? minAtrPct,
+    double? maxAtrPct,
     double? adxThreshold,
+    double? adxScoreThreshold,
     int? minScore,
+    int? minScoreStrong,
+    int? minScoreWatchlist,
+    int? minScoreWeak,
     double? minRewardRisk,
+    double? preferredRewardRisk,
+    double? maxStopDistancePct,
+    bool? requireStructureStop,
+    bool? target2Enabled,
     bool? marketFilterEnabled,
+    bool? marketRegimeFilterEnabled,
+    bool? sectorContextEnabled,
+    bool? sectorFilterEnabled,
+    bool? breadthContextEnabled,
+    bool? liquidityEnabled,
+    double? minAverageTradedValue,
+    double? minAverageVolume,
+    int? universeSize,
     int? maxStaleDays,
+    bool? hourlyConfirmationEnabled,
+    int? minHourlyScore,
+    double? hourlyRsiBuyMin,
+    double? hourlyRsiBuyMax,
+    double? hourlyRsiSellMin,
+    double? hourlyRsiSellMax,
+    double? hourlyAdxThreshold,
+    double? hourlyVolumeMultiplier,
+    double? riskPerTradePct,
+    int? maxOpenPositions,
+    double? maxPortfolioRiskPct,
+    int? maxHoldingDays,
+    double? accountEquity,
+    bool? trailingStopEnabled,
+    double? trailingAtrMultiple,
+    double? brokeragePerOrder,
+    double? slippageBps,
+    double? sttPct,
+    double? exchangeChargePct,
+    double? sebiChargePct,
+    double? gstPct,
+    double? stampDutyPct,
     List<String>? universe,
     String? themeMode,
   }) {
@@ -116,18 +361,75 @@ class ScannerSettings {
       rsiPeriod: rsiPeriod ?? this.rsiPeriod,
       rsiMin: rsiMin ?? this.rsiMin,
       rsiMax: rsiMax ?? this.rsiMax,
+      rsiGateMin: rsiGateMin ?? this.rsiGateMin,
+      rsiGateMax: rsiGateMax ?? this.rsiGateMax,
+      rsiSellMin: rsiSellMin ?? this.rsiSellMin,
+      rsiSellMax: rsiSellMax ?? this.rsiSellMax,
+      rsiSellGateMin: rsiSellGateMin ?? this.rsiSellGateMin,
+      rsiSellGateMax: rsiSellGateMax ?? this.rsiSellGateMax,
       emaShort: emaShort ?? this.emaShort,
       emaMedium: emaMedium ?? this.emaMedium,
       emaLong: emaLong ?? this.emaLong,
+      slopeLookback: slopeLookback ?? this.slopeLookback,
       rsShortLookback: rsShortLookback ?? this.rsShortLookback,
       rsLongLookback: rsLongLookback ?? this.rsLongLookback,
       breakoutLookback: breakoutLookback ?? this.breakoutLookback,
+      atrPeriod: atrPeriod ?? this.atrPeriod,
+      volumeLookback: volumeLookback ?? this.volumeLookback,
       volumeMultiplier: volumeMultiplier ?? this.volumeMultiplier,
+      volumeStrongMultiplier:
+          volumeStrongMultiplier ?? this.volumeStrongMultiplier,
+      volatilityFilterEnabled:
+          volatilityFilterEnabled ?? this.volatilityFilterEnabled,
+      minAtrPct: minAtrPct ?? this.minAtrPct,
+      maxAtrPct: maxAtrPct ?? this.maxAtrPct,
       adxThreshold: adxThreshold ?? this.adxThreshold,
-      minScore: minScore ?? this.minScore,
+      adxScoreThreshold: adxScoreThreshold ?? this.adxScoreThreshold,
+      minScoreStrong: minScoreStrong ?? minScore ?? this.minScoreStrong,
+      minScoreWatchlist: minScoreWatchlist ?? this.minScoreWatchlist,
+      minScoreWeak: minScoreWeak ?? this.minScoreWeak,
       minRewardRisk: minRewardRisk ?? this.minRewardRisk,
+      preferredRewardRisk: preferredRewardRisk ?? this.preferredRewardRisk,
+      maxStopDistancePct: maxStopDistancePct ?? this.maxStopDistancePct,
+      requireStructureStop: requireStructureStop ?? this.requireStructureStop,
+      target2Enabled: target2Enabled ?? this.target2Enabled,
       marketFilterEnabled: marketFilterEnabled ?? this.marketFilterEnabled,
+      marketRegimeFilterEnabled:
+          marketRegimeFilterEnabled ?? this.marketRegimeFilterEnabled,
+      sectorContextEnabled: sectorContextEnabled ?? this.sectorContextEnabled,
+      sectorFilterEnabled: sectorFilterEnabled ?? this.sectorFilterEnabled,
+      breadthContextEnabled:
+          breadthContextEnabled ?? this.breadthContextEnabled,
+      liquidityEnabled: liquidityEnabled ?? this.liquidityEnabled,
+      minAverageTradedValue:
+          minAverageTradedValue ?? this.minAverageTradedValue,
+      minAverageVolume: minAverageVolume ?? this.minAverageVolume,
+      universeSize: universeSize ?? this.universeSize,
       maxStaleDays: maxStaleDays ?? this.maxStaleDays,
+      hourlyConfirmationEnabled:
+          hourlyConfirmationEnabled ?? this.hourlyConfirmationEnabled,
+      minHourlyScore: minHourlyScore ?? this.minHourlyScore,
+      hourlyRsiBuyMin: hourlyRsiBuyMin ?? this.hourlyRsiBuyMin,
+      hourlyRsiBuyMax: hourlyRsiBuyMax ?? this.hourlyRsiBuyMax,
+      hourlyRsiSellMin: hourlyRsiSellMin ?? this.hourlyRsiSellMin,
+      hourlyRsiSellMax: hourlyRsiSellMax ?? this.hourlyRsiSellMax,
+      hourlyAdxThreshold: hourlyAdxThreshold ?? this.hourlyAdxThreshold,
+      hourlyVolumeMultiplier:
+          hourlyVolumeMultiplier ?? this.hourlyVolumeMultiplier,
+      riskPerTradePct: riskPerTradePct ?? this.riskPerTradePct,
+      maxOpenPositions: maxOpenPositions ?? this.maxOpenPositions,
+      maxPortfolioRiskPct: maxPortfolioRiskPct ?? this.maxPortfolioRiskPct,
+      maxHoldingDays: maxHoldingDays ?? this.maxHoldingDays,
+      accountEquity: accountEquity ?? this.accountEquity,
+      trailingStopEnabled: trailingStopEnabled ?? this.trailingStopEnabled,
+      trailingAtrMultiple: trailingAtrMultiple ?? this.trailingAtrMultiple,
+      brokeragePerOrder: brokeragePerOrder ?? this.brokeragePerOrder,
+      slippageBps: slippageBps ?? this.slippageBps,
+      sttPct: sttPct ?? this.sttPct,
+      exchangeChargePct: exchangeChargePct ?? this.exchangeChargePct,
+      sebiChargePct: sebiChargePct ?? this.sebiChargePct,
+      gstPct: gstPct ?? this.gstPct,
+      stampDutyPct: stampDutyPct ?? this.stampDutyPct,
       universe: universe ?? this.universe,
       themeMode: themeMode ?? this.themeMode,
     );
@@ -135,8 +437,8 @@ class ScannerSettings {
 
   /// Candles required before any score is produced.
   ///
-  /// The longest period plus a small warm-up buffer, so EMA200, the 60-day
-  /// relative-strength window and the breakout window are all fully warmed up.
+  /// The longest period plus a warm-up buffer, so EMA200, the 60-day
+  /// relative-strength window and the breakout window are fully warmed up.
   int get requiredCandles {
     final int longest = <int>[
       emaLong,
@@ -145,6 +447,7 @@ class ScannerSettings {
       rsLongLookback,
       rsShortLookback,
       breakoutLookback,
+      structureLookback,
       macdSlow + macdSignal,
       atrPeriod,
       adxPeriod * 2,
@@ -153,8 +456,6 @@ class ScannerSettings {
     return longest + 20;
   }
 
-  static const int adxPeriod = 14;
-
   /// Validation messages, empty when the settings are usable.
   List<String> validate() {
     final List<String> errors = <String>[];
@@ -162,7 +463,13 @@ class ScannerSettings {
       errors.add('RSI period must be between 2 and 50.');
     }
     if (rsiMin < 0 || rsiMax > 100 || rsiMin >= rsiMax) {
-      errors.add('RSI range must satisfy 0 <= min < max <= 100.');
+      errors.add('RSI scoring range must satisfy 0 <= min < max <= 100.');
+    }
+    if (rsiGateMin < 0 || rsiGateMax > 100 || rsiGateMin >= rsiGateMax) {
+      errors.add('RSI filter range must satisfy 0 <= min < max <= 100.');
+    }
+    if (rsiSellMin < 0 || rsiSellMax > 100 || rsiSellMin >= rsiSellMax) {
+      errors.add('Bearish RSI scoring range must satisfy 0 <= min < max <= 100.');
     }
     if (emaShort < 2 || emaShort > 100) {
       errors.add('Short EMA must be between 2 and 100.');
@@ -172,6 +479,9 @@ class ScannerSettings {
     }
     if (emaLong <= emaMedium || emaLong > 400) {
       errors.add('Long EMA must be greater than the medium EMA and <= 400.');
+    }
+    if (slopeLookback < 1 || slopeLookback > 30) {
+      errors.add('EMA slope lookback must be 1-30 sessions.');
     }
     if (rsShortLookback < 5 || rsShortLookback > 120) {
       errors.add('Short relative-strength lookback must be 5-120 sessions.');
@@ -186,18 +496,61 @@ class ScannerSettings {
     if (volumeMultiplier < 0.5 || volumeMultiplier > 10) {
       errors.add('Volume multiplier must be between 0.5 and 10.');
     }
+    if (volumeStrongMultiplier < volumeMultiplier) {
+      errors.add('Strong volume multiple must be at least the filter multiple.');
+    }
+    if (minAtrPct <= 0 || maxAtrPct > 50 || minAtrPct >= maxAtrPct) {
+      errors.add(
+          'ATR band must satisfy 0 < minimum < maximum <= 50 percent of price.');
+    }
     if (adxThreshold < 0 || adxThreshold > 100) {
       errors.add('ADX threshold must be between 0 and 100.');
     }
-    if (minScore < 0 || minScore > 100) {
-      errors.add('Minimum score must be between 0 and 100.');
+    if (minScoreStrong < 0 ||
+        minScoreStrong > 100 ||
+        minScoreStrong < minScoreWatchlist) {
+      errors.add(
+          'Strong-signal minimum score must be 0-100 and at least the watchlist score.');
+    }
+    if (minScoreWatchlist < minScoreWeak) {
+      errors.add('Watchlist score must be at least the weak-candidate score.');
+    }
+    if (minScoreWeak < 0 || minScoreWeak > 100) {
+      errors.add('Weak-candidate score must be between 0 and 100.');
     }
     if (minRewardRisk <= 0 || minRewardRisk > 20) {
       errors
           .add('Minimum reward-to-risk must be greater than 0 and at most 20.');
     }
+    if (maxStopDistancePct <= 0 || maxStopDistancePct > 50) {
+      errors.add('Maximum stop distance must be 0-50% of the entry price.');
+    }
     if (maxStaleDays < 1 || maxStaleDays > 30) {
       errors.add('Stale-data limit must be 1-30 calendar days.');
+    }
+    if (universeSize < 10 || universeSize > 500) {
+      errors.add('Universe size must be 10-500 symbols.');
+    }
+    if (minHourlyScore < 0 || minHourlyScore > 20) {
+      errors.add('Minimum 1H confirmation score must be 0-20.');
+    }
+    if (riskPerTradePct <= 0 || riskPerTradePct > 10) {
+      errors.add('Risk per trade must be greater than 0 and at most 10%.');
+    }
+    if (maxOpenPositions < 1 || maxOpenPositions > 50) {
+      errors.add('Maximum open positions must be 1-50.');
+    }
+    if (maxPortfolioRiskPct <= 0 || maxPortfolioRiskPct > 100) {
+      errors.add('Maximum portfolio risk must be greater than 0 and at most 100%.');
+    }
+    if (maxHoldingDays < 1 || maxHoldingDays > 60) {
+      errors.add('Maximum holding period must be 1-60 sessions.');
+    }
+    if (accountEquity <= 0) {
+      errors.add('Account equity must be greater than 0.');
+    }
+    if (slippageBps < 0 || slippageBps > 200) {
+      errors.add('Slippage must be 0-200 basis points.');
     }
     if (universe.isEmpty) {
       errors.add('The scan universe needs at least one symbol.');
@@ -210,22 +563,77 @@ class ScannerSettings {
     return errors;
   }
 
-  Map<String, dynamic> toJson() => {
+  /// Bumped when a default changes, so a saved profile from an older build
+  /// picks up the new value once instead of keeping the old default forever.
+  static const int scannerSchemaVersion = 2;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'schemaVersion': scannerSchemaVersion,
         'rsiPeriod': rsiPeriod,
         'rsiMin': rsiMin,
         'rsiMax': rsiMax,
+        'rsiGateMin': rsiGateMin,
+        'rsiGateMax': rsiGateMax,
+        'rsiSellMin': rsiSellMin,
+        'rsiSellMax': rsiSellMax,
+        'rsiSellGateMin': rsiSellGateMin,
+        'rsiSellGateMax': rsiSellGateMax,
         'emaShort': emaShort,
         'emaMedium': emaMedium,
         'emaLong': emaLong,
+        'slopeLookback': slopeLookback,
         'rsShortLookback': rsShortLookback,
         'rsLongLookback': rsLongLookback,
         'breakoutLookback': breakoutLookback,
+        'atrPeriod': atrPeriod,
+        'volumeLookback': volumeLookback,
         'volumeMultiplier': volumeMultiplier,
+        'volumeStrongMultiplier': volumeStrongMultiplier,
+        'volatilityFilterEnabled': volatilityFilterEnabled,
+        'minAtrPct': minAtrPct,
+        'maxAtrPct': maxAtrPct,
         'adxThreshold': adxThreshold,
-        'minScore': minScore,
+        'adxScoreThreshold': adxScoreThreshold,
+        'minScoreStrong': minScoreStrong,
+        'minScoreWatchlist': minScoreWatchlist,
+        'minScoreWeak': minScoreWeak,
         'minRewardRisk': minRewardRisk,
+        'preferredRewardRisk': preferredRewardRisk,
+        'maxStopDistancePct': maxStopDistancePct,
+        'requireStructureStop': requireStructureStop,
+        'target2Enabled': target2Enabled,
         'marketFilterEnabled': marketFilterEnabled,
+        'marketRegimeFilterEnabled': marketRegimeFilterEnabled,
+        'sectorContextEnabled': sectorContextEnabled,
+        'sectorFilterEnabled': sectorFilterEnabled,
+        'breadthContextEnabled': breadthContextEnabled,
+        'liquidityEnabled': liquidityEnabled,
+        'minAverageTradedValue': minAverageTradedValue,
+        'minAverageVolume': minAverageVolume,
+        'universeSize': universeSize,
         'maxStaleDays': maxStaleDays,
+        'hourlyConfirmationEnabled': hourlyConfirmationEnabled,
+        'minHourlyScore': minHourlyScore,
+        'hourlyRsiBuyMin': hourlyRsiBuyMin,
+        'hourlyRsiBuyMax': hourlyRsiBuyMax,
+        'hourlyRsiSellMin': hourlyRsiSellMin,
+        'hourlyRsiSellMax': hourlyRsiSellMax,
+        'hourlyAdxThreshold': hourlyAdxThreshold,
+        'hourlyVolumeMultiplier': hourlyVolumeMultiplier,
+        'riskPerTradePct': riskPerTradePct,
+        'maxOpenPositions': maxOpenPositions,
+        'maxPortfolioRiskPct': maxPortfolioRiskPct,
+        'maxHoldingDays': maxHoldingDays,
+        'accountEquity': accountEquity,
+        'trailingStopEnabled': trailingStopEnabled,
+        'trailingAtrMultiple': trailingAtrMultiple,
+        'brokeragePerOrder': brokeragePerOrder,
+        'slippageBps': slippageBps,
+        'sttPct': sttPct,
+        'exchangeChargePct': exchangeChargePct,
+        'sebiChargePct': sebiChargePct,
+        'gstPct': gstPct,
+        'stampDutyPct': stampDutyPct,
         'universe': universe,
         'themeMode': themeMode,
       };
@@ -242,6 +650,9 @@ class ScannerSettings {
           (decoded[key] as num?)?.toInt() ?? fallbackValue;
       double doubleOr(String key, double fallbackValue) =>
           (decoded[key] as num?)?.toDouble() ?? fallbackValue;
+      bool boolOr(String key, bool fallbackValue) =>
+          decoded[key] as bool? ?? fallbackValue;
+      final int schema = intOr('schemaVersion', 1);
       final List<String> universe = (decoded['universe'] as List<dynamic>?)
               ?.whereType<String>()
               .toList() ??
@@ -250,20 +661,98 @@ class ScannerSettings {
         rsiPeriod: intOr('rsiPeriod', fallback.rsiPeriod),
         rsiMin: doubleOr('rsiMin', fallback.rsiMin),
         rsiMax: doubleOr('rsiMax', fallback.rsiMax),
+        rsiGateMin: doubleOr('rsiGateMin', fallback.rsiGateMin),
+        rsiGateMax: schema < scannerSchemaVersion
+            ? fallback.rsiGateMax
+            : doubleOr('rsiGateMax', fallback.rsiGateMax),
+        rsiSellMin: doubleOr('rsiSellMin', fallback.rsiSellMin),
+        rsiSellMax: doubleOr('rsiSellMax', fallback.rsiSellMax),
+        rsiSellGateMin: doubleOr('rsiSellGateMin', fallback.rsiSellGateMin),
+        rsiSellGateMax: doubleOr('rsiSellGateMax', fallback.rsiSellGateMax),
         emaShort: intOr('emaShort', fallback.emaShort),
         emaMedium: intOr('emaMedium', fallback.emaMedium),
         emaLong: intOr('emaLong', fallback.emaLong),
+        slopeLookback: intOr('slopeLookback', fallback.slopeLookback),
         rsShortLookback: intOr('rsShortLookback', fallback.rsShortLookback),
         rsLongLookback: intOr('rsLongLookback', fallback.rsLongLookback),
         breakoutLookback: intOr('breakoutLookback', fallback.breakoutLookback),
+        atrPeriod: intOr('atrPeriod', fallback.atrPeriod),
+        volumeLookback: intOr('volumeLookback', fallback.volumeLookback),
         volumeMultiplier:
             doubleOr('volumeMultiplier', fallback.volumeMultiplier),
+        volumeStrongMultiplier: doubleOr(
+            'volumeStrongMultiplier', fallback.volumeStrongMultiplier),
+        volatilityFilterEnabled: boolOr(
+            'volatilityFilterEnabled', fallback.volatilityFilterEnabled),
+        minAtrPct: doubleOr('minAtrPct', fallback.minAtrPct),
+        maxAtrPct: doubleOr('maxAtrPct', fallback.maxAtrPct),
         adxThreshold: doubleOr('adxThreshold', fallback.adxThreshold),
-        minScore: intOr('minScore', fallback.minScore),
+        adxScoreThreshold:
+            doubleOr('adxScoreThreshold', fallback.adxScoreThreshold),
+        minScoreStrong: intOr('minScoreStrong', fallback.minScoreStrong),
+        minScoreWatchlist:
+            intOr('minScoreWatchlist', fallback.minScoreWatchlist),
+        minScoreWeak: intOr('minScoreWeak', fallback.minScoreWeak),
         minRewardRisk: doubleOr('minRewardRisk', fallback.minRewardRisk),
-        marketFilterEnabled: decoded['marketFilterEnabled'] as bool? ??
-            fallback.marketFilterEnabled,
+        preferredRewardRisk:
+            doubleOr('preferredRewardRisk', fallback.preferredRewardRisk),
+        maxStopDistancePct:
+            doubleOr('maxStopDistancePct', fallback.maxStopDistancePct),
+        requireStructureStop:
+            boolOr('requireStructureStop', fallback.requireStructureStop),
+        target2Enabled: boolOr('target2Enabled', fallback.target2Enabled),
+        marketFilterEnabled:
+            boolOr('marketFilterEnabled', fallback.marketFilterEnabled),
+        marketRegimeFilterEnabled: boolOr(
+            'marketRegimeFilterEnabled', fallback.marketRegimeFilterEnabled),
+        sectorContextEnabled:
+            boolOr('sectorContextEnabled', fallback.sectorContextEnabled),
+        sectorFilterEnabled:
+            boolOr('sectorFilterEnabled', fallback.sectorFilterEnabled),
+        breadthContextEnabled:
+            boolOr('breadthContextEnabled', fallback.breadthContextEnabled),
+        liquidityEnabled: boolOr('liquidityEnabled', fallback.liquidityEnabled),
+        minAverageTradedValue: doubleOr(
+            'minAverageTradedValue', fallback.minAverageTradedValue),
+        minAverageVolume:
+            doubleOr('minAverageVolume', fallback.minAverageVolume),
+        universeSize: intOr('universeSize', fallback.universeSize),
         maxStaleDays: intOr('maxStaleDays', fallback.maxStaleDays),
+        hourlyConfirmationEnabled: boolOr(
+            'hourlyConfirmationEnabled', fallback.hourlyConfirmationEnabled),
+        minHourlyScore: intOr('minHourlyScore', fallback.minHourlyScore),
+        hourlyRsiBuyMin:
+            doubleOr('hourlyRsiBuyMin', fallback.hourlyRsiBuyMin),
+        hourlyRsiBuyMax:
+            doubleOr('hourlyRsiBuyMax', fallback.hourlyRsiBuyMax),
+        hourlyRsiSellMin:
+            doubleOr('hourlyRsiSellMin', fallback.hourlyRsiSellMin),
+        hourlyRsiSellMax:
+            doubleOr('hourlyRsiSellMax', fallback.hourlyRsiSellMax),
+        hourlyAdxThreshold:
+            doubleOr('hourlyAdxThreshold', fallback.hourlyAdxThreshold),
+        hourlyVolumeMultiplier: doubleOr(
+            'hourlyVolumeMultiplier', fallback.hourlyVolumeMultiplier),
+        riskPerTradePct:
+            doubleOr('riskPerTradePct', fallback.riskPerTradePct),
+        maxOpenPositions: intOr('maxOpenPositions', fallback.maxOpenPositions),
+        maxPortfolioRiskPct:
+            doubleOr('maxPortfolioRiskPct', fallback.maxPortfolioRiskPct),
+        maxHoldingDays: intOr('maxHoldingDays', fallback.maxHoldingDays),
+        accountEquity: doubleOr('accountEquity', fallback.accountEquity),
+        trailingStopEnabled:
+            boolOr('trailingStopEnabled', fallback.trailingStopEnabled),
+        trailingAtrMultiple:
+            doubleOr('trailingAtrMultiple', fallback.trailingAtrMultiple),
+        brokeragePerOrder:
+            doubleOr('brokeragePerOrder', fallback.brokeragePerOrder),
+        slippageBps: doubleOr('slippageBps', fallback.slippageBps),
+        sttPct: doubleOr('sttPct', fallback.sttPct),
+        exchangeChargePct:
+            doubleOr('exchangeChargePct', fallback.exchangeChargePct),
+        sebiChargePct: doubleOr('sebiChargePct', fallback.sebiChargePct),
+        gstPct: doubleOr('gstPct', fallback.gstPct),
+        stampDutyPct: doubleOr('stampDutyPct', fallback.stampDutyPct),
         universe: universe,
         themeMode: themeModes.contains(decoded['themeMode'])
             ? decoded['themeMode'] as String

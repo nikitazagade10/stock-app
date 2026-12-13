@@ -92,23 +92,37 @@ class StockCard extends StatelessWidget {
                 runSpacing: 5,
                 children: <Widget>[
                   SignalPill(
-                    label: isBuy
-                        ? 'STRONG BUY CANDIDATE'
-                        : 'STRONG SELL CANDIDATE',
+                    label: result.statusLabel,
                     color: tone,
                     background: toneSoft,
                   ),
-                  SignalPill(
-                    label: result.isStrong
-                        ? '${result.direction.shortLabel} SIGNAL'
-                        : 'WATCH',
-                    color: AppColors.muted,
-                    background: AppColors.background,
-                  ),
+                  if (result.marketRegime != null)
+                    SignalPill(
+                      label: 'NIFTY ${result.marketRegime!.toUpperCase()}',
+                      color: AppColors.muted,
+                      background: AppColors.background,
+                    ),
                 ],
               ),
+              const SizedBox(height: 7),
+              Text(
+                'BUY ${result.buyScore ?? result.score}/100 · '
+                'SELL ${result.sellScore ?? result.score}/100 · '
+                '1H ${result.hourlyScore != null ? '${result.hourlyScore}/20' : !result.passesFilters ? 'skipped' : result.status == ScanStatus.watchlist ? 'pending' : 'not needed'}'
+                '${result.passesFilters ? '' : ' · ${result.failedFilters.length} filter ${result.failedFilters.length == 1 ? 'fail' : 'fails'}'}',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: result.passesFilters ? AppColors.muted : AppColors.bearish,
+                ),
+              ),
               const SizedBox(height: 10),
-              LevelPanel(setup: setup, tone: tone),
+              LevelPanel(
+                setup: setup,
+                tone: tone,
+                positionSize: result.positionSize,
+                riskAmount: result.riskAmount,
+              ),
               const SizedBox(height: 10),
               IndicatorStrip(result: result, tone: tone),
               if (_note.isNotEmpty) ...<Widget>[
@@ -291,10 +305,18 @@ class SignalPill extends StatelessWidget {
 
 /// Entry / stop / target / reward-risk strip in an inset panel.
 class LevelPanel extends StatelessWidget {
-  const LevelPanel({super.key, required this.setup, required this.tone});
+  const LevelPanel({
+    super.key,
+    required this.setup,
+    required this.tone,
+    this.positionSize,
+    this.riskAmount,
+  });
 
   final TradeSetup? setup;
   final Color tone;
+  final double? positionSize;
+  final double? riskAmount;
 
   @override
   Widget build(BuildContext context) {
@@ -306,31 +328,68 @@ class LevelPanel extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppColors.divider),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          _Cell(
-            label: 'ENTRY',
-            value: s == null ? '—' : '₹${formatPrice(s.entry)}',
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _Cell(
+                label: 'ENTRY',
+                value: s == null ? '—' : '₹${formatPrice(s.entry)}',
+                sub: s?.entrySource,
+              ),
+              _Cell(
+                label: 'STOP',
+                value: s == null ? '—' : '₹${formatPrice(s.stop)}',
+                sub: s == null ? null : _pct(s.stop, s.entry),
+                subColor: AppColors.bearish,
+              ),
+              _Cell(
+                label: 'TARGET 1',
+                value: s == null ? '—' : '₹${formatPrice(s.target)}',
+                sub: s == null ? null : _pct(s.target, s.entry),
+                subColor: AppColors.bullish,
+              ),
+              _Cell(
+                label: 'R:R',
+                value: s == null ? '—' : '${s.rewardRisk.toStringAsFixed(1)}R',
+                sub: 'reward / risk',
+                subColor: AppColors.muted,
+              ),
+            ],
           ),
-          _Cell(
-            label: 'STOP',
-            value: s == null ? '—' : '₹${formatPrice(s.stop)}',
-            sub: s == null ? null : _pct(s.stop, s.entry),
-            subColor: AppColors.bearish,
-          ),
-          _Cell(
-            label: 'TARGET',
-            value: s == null ? '—' : '₹${formatPrice(s.target)}',
-            sub: s == null ? null : _pct(s.target, s.entry),
-            subColor: AppColors.bullish,
-          ),
-          _Cell(
-            label: 'R:R',
-            value: s == null ? '—' : '${s.rewardRisk.toStringAsFixed(1)}R',
-            sub: 'reward / risk',
-            subColor: AppColors.muted,
-          ),
+          if (s?.target2 != null || positionSize != null) ...<Widget>[
+            const SizedBox(height: 7),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                _Cell(
+                  label: 'TARGET 2',
+                  value: s?.target2 == null
+                      ? '—'
+                      : '₹${formatPrice(s?.target2)}',
+                  sub: s?.target2 == null ? null : _pct(s!.target2!, s.entry),
+                  subColor: AppColors.bullish,
+                ),
+                _Cell(
+                  label: 'SIZE',
+                  value: positionSize == null
+                      ? '—'
+                      : '${positionSize!.toStringAsFixed(0)} sh',
+                  sub: 'risk-based',
+                ),
+                _Cell(
+                  label: 'RISK',
+                  value: riskAmount == null
+                      ? '—'
+                      : '₹${formatPrice(riskAmount)}',
+                  sub: 'at the stop',
+                ),
+                const _Cell(label: '', value: ''),
+              ],
+            ),
+          ],
         ],
       ),
     );

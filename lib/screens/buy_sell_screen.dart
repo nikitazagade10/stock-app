@@ -42,17 +42,48 @@ class _BuySellScreenState extends State<BuySellScreen> {
     final List<ScanResult> buy = state.buyCandidates;
     final List<ScanResult> sell = state.sellCandidates;
     final List<ScanResult> below = state.nearMisses;
+    final List<ScanResult> buyWatches = state.buyWatchlist;
+    final List<ScanResult> sellWatches = state.sellWatchlist;
+    final int buyCount = buy.length + buyWatches.length;
+    final int sellCount = sell.length + sellWatches.length;
+    // Only stocks with real data count as scored; stale or short series do not.
+    final List<ScanResult> scoredResults = state.lastScan == null
+        ? const <ScanResult>[]
+        : state.lastScan!.results
+            .where((ScanResult r) => r.hasData)
+            .toList();
+    final int scoredCount = scoredResults.length;
+    final int passedDailyCount =
+        scoredResults.where((ScanResult r) => r.passesFilters).length;
+    final Map<String, int> failureCounts = <String, int>{};
+    for (final ScanResult result in scoredResults) {
+      for (final FilterCheck filter in result.failedFilters) {
+        failureCounts[filter.label] = (failureCounts[filter.label] ?? 0) + 1;
+      }
+    }
+    String? topFailure;
+    int topFailureCount = 0;
+    for (final MapEntry<String, int> entry in failureCounts.entries) {
+      if (entry.value > topFailureCount) {
+        topFailure = entry.key;
+        topFailureCount = entry.value;
+      }
+    }
 
     final bool isBuy = _view == _View.buy;
-    // Buy and Sell show only the stocks that qualified. Everything that scored
-    // but did not clear the bar belongs to the Below tab.
+    // Buy and Sell show the qualified stocks and, under them, the stocks that
+    // pass the daily filters but are not a signal yet (1H entry pending or
+    // score under 80). The Below tab holds the rest with their failed filters.
     final List<ScanResult> candidates = switch (_view) {
       _View.buy => buy,
       _View.sell => sell,
       _View.below => const <ScanResult>[],
     };
-    final List<ScanResult> watches =
-        _view == _View.below ? below : const <ScanResult>[];
+    final List<ScanResult> watches = switch (_view) {
+      _View.buy => buyWatches,
+      _View.sell => sellWatches,
+      _View.below => below,
+    };
 
     final bool empty = candidates.isEmpty && watches.isEmpty;
 
@@ -77,11 +108,11 @@ class _BuySellScreenState extends State<BuySellScreen> {
               segments: <ButtonSegment<_View>>[
                 ButtonSegment<_View>(
                   value: _View.buy,
-                  label: Text('Buy (${buy.length})'),
+                  label: Text('Buy ($buyCount)'),
                 ),
                 ButtonSegment<_View>(
                   value: _View.sell,
-                  label: Text('Sell (${sell.length})'),
+                  label: Text('Sell ($sellCount)'),
                 ),
                 ButtonSegment<_View>(
                   value: _View.below,
@@ -100,6 +131,32 @@ class _BuySellScreenState extends State<BuySellScreen> {
                   setState(() => _view = value.first),
             ),
           ),
+          if (state.lastScan != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  scoredCount == 0
+                      ? 'No stock was scored in the latest scan.'
+                      : 'Scored $scoredCount · passed all daily filters '
+                          '$passedDailyCount'
+                          '${topFailure == null ? '' : ' · most failed check: '
+                              '$topFailure ($topFailureCount stocks)'}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.muted,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: empty
                 ? ListView(
@@ -115,16 +172,19 @@ class _BuySellScreenState extends State<BuySellScreen> {
                             : _view == _View.below
                                 ? 'Nothing below threshold'
                                 : isBuy
-                                    ? 'No buy setups scored yet'
-                                    : 'No sell setups scored yet',
+                                    ? 'No buy setup qualified yet'
+                                    : 'No sell setup qualified yet',
                         message: state.lastScan == null
                             ? 'Add symbols to the Watch List — they are scored '
                                 'automatically and listed here.'
                             : _view == _View.below
-                                ? 'Every scored stock qualified in the last scan.'
-                                : 'No stock scored ${settings.minScore}+ on the '
-                                    '${isBuy ? 'buy' : 'sell'} side in the latest scan. '
-                                    'Everything that scored is in the Below tab.',
+                                ? 'Every scored stock appears in the Buy or Sell tab.'
+                                : scoredCount == 0
+                                    ? 'No stock was scored in the latest scan.'
+                                    : 'All $scoredCount scored stocks failed at least '
+                                        'one mandatory ${isBuy ? 'buy' : 'sell'} filter '
+                                        'or the 1H entry. Open a card in the Below '
+                                        'tab to see which check failed.',
                       ),
                     ],
                   )
@@ -178,10 +238,13 @@ class _BuySellScreenState extends State<BuySellScreen> {
     if (watches.isNotEmpty) {
       if (cursor == 0) {
         return _GroupHeader(
-          title: 'Below threshold',
+          title: _view == _View.below ? 'Below threshold' : 'Not a signal yet',
           count: watches.length,
-          subtitle: 'Scored under $minScore or still missing a required '
-              'condition — not a signal.',
+          subtitle: _view == _View.below
+              ? 'Scored under $minScore or still missing a required '
+                  'condition — not a signal.'
+              : 'Passed the daily filters, but the 1H entry or the '
+                  '$minScore-point floor is not ready — not a signal yet.',
           color: AppColors.warning,
         );
       }
