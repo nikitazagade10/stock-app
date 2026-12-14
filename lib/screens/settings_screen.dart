@@ -30,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _rsShort;
   late TextEditingController _rsLong;
   late TextEditingController _breakout;
+  late TextEditingController _breakoutTolerance;
   late TextEditingController _volumeMultiplier;
   late TextEditingController _minAtr;
   late TextEditingController _maxAtr;
@@ -77,6 +78,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _rsShort = TextEditingController(text: '${settings.rsShortLookback}');
     _rsLong = TextEditingController(text: '${settings.rsLongLookback}');
     _breakout = TextEditingController(text: '${settings.breakoutLookback}');
+    _breakoutTolerance =
+        TextEditingController(text: _trim(settings.breakoutTolerancePct));
     _volumeMultiplier =
         TextEditingController(text: _trim(settings.volumeMultiplier));
     _minAtr = TextEditingController(text: _trim(settings.minAtrPct));
@@ -134,6 +137,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {}
     try {
       _breakout.dispose();
+    } catch (_) {}
+    try {
+      _breakoutTolerance.dispose();
     } catch (_) {}
     try {
       _volumeMultiplier.dispose();
@@ -240,6 +246,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (breakout == null) {
       parseErrors.add('Breakout lookback must be a whole number.');
     }
+    final double? breakoutTolerance = _double(_breakoutTolerance);
+    if (breakoutTolerance == null) {
+      parseErrors.add('Breakout tolerance must be a number.');
+    }
     final double? multiplier = _double(_volumeMultiplier);
     if (multiplier == null) {
       parseErrors.add('Volume multiplier must be a number.');
@@ -316,6 +326,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           rsShortLookback: rsShort,
           rsLongLookback: rsLong,
           breakoutLookback: breakout,
+          breakoutTolerancePct: breakoutTolerance,
           volumeMultiplier: multiplier,
           minAtrPct: minAtr,
           maxAtrPct: maxAtr,
@@ -844,6 +855,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   label: 'Breakout lookback (sessions)',
                   controller: _breakout,
                   integer: true,
+                ),
+                _NumberField(
+                  label: 'Breakout tolerance (% of the level)',
+                  controller: _breakoutTolerance,
                 ),
                 _NumberField(
                   label: 'Volume multiplier (x 20-day average)',

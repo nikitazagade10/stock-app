@@ -201,6 +201,7 @@ class ScanResult {
     this.sector,
     this.sectorStrength,
     this.dataTimestamp,
+    this.setupType,
   });
 
   final Stock stock;
@@ -252,6 +253,9 @@ class ScanResult {
   /// Timestamp of the daily data the signal was built from.
   final DateTime? dataTimestamp;
 
+  /// `Breakout` or `Pullback`: the setup that scored higher.
+  final String? setupType;
+
   bool get isStrong => status == ScanStatus.candidate;
 
   bool get hasData =>
@@ -269,11 +273,10 @@ class ScanResult {
   /// One-line status used by the UI.
   String get statusLabel => switch (status) {
         ScanStatus.candidate => direction == ScanDirection.buy
-            ? 'STRONG BUY'
-            : 'STRONG SELL / EXIT',
-        ScanStatus.watchlist =>
-          direction == ScanDirection.buy ? 'BUY WATCHLIST' : 'SELL WATCHLIST',
-        ScanStatus.nearMiss => 'NO TRADE',
+            ? (score >= 80 ? 'STRONG CANDIDATE' : 'CANDIDATE')
+            : (score >= 80 ? 'STRONG SELL' : 'SELL CANDIDATE'),
+        ScanStatus.watchlist => 'WATCHLIST',
+        ScanStatus.nearMiss => score >= 50 ? 'NOT A SIGNAL YET' : 'NO TRADE',
         ScanStatus.insufficientData => 'INSUFFICIENT DATA',
         ScanStatus.staleData => 'STALE DATA',
       };
@@ -346,6 +349,7 @@ class ScanResult {
         if (sectorStrength != null) 'sectorStrength': sectorStrength,
         if (dataTimestamp != null)
           'dataTimestamp': dataTimestamp!.millisecondsSinceEpoch,
+        if (setupType != null) 'setupType': setupType,
       };
 
   static ScanResult? fromJson(Map<String, dynamic> json) {
@@ -410,6 +414,7 @@ class ScanResult {
       sectorStrength: (json['sectorStrength'] as num?)?.toDouble(),
       dataTimestamp:
           dataAt == null ? null : DateTime.fromMillisecondsSinceEpoch(dataAt),
+      setupType: json['setupType'] as String?,
     );
   }
 

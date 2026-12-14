@@ -238,7 +238,7 @@ class WalkForwardBacktest {
       chosen = buy.score >= sell.score ? buy : sell;
     }
     if (!chosen.passesFilters) return null;
-    if (chosen.score < settings.minScoreStrong) return null;
+    if (chosen.score < settings.minScoreCandidate) return null;
 
     if (config.strategy == BacktestStrategy.v4With1h) {
       if (hourly == null || hourly.isEmpty) return null;

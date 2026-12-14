@@ -12,7 +12,7 @@ import 'score_calculator.dart';
 /// The scanner is pure: it never touches the network or storage, which makes
 /// the rules testable and keeps the UI free of scoring logic.
 ///
-/// V4 flow:
+/// V5 flow:
 /// 1. clean and validate the daily series, drop forming candles;
 /// 2. compute the indicator snapshot;
 /// 3. score BUY and SELL independently;
@@ -171,7 +171,6 @@ class StockScanner {
         !hourlyRequired || (hourly?.meets(settings: settings, direction: chosen.direction) ?? false);
 
     // ---- Classification ---------------------------------------------------
-    final bool strongScore = chosen.score >= settings.minScoreStrong;
     final ScanStatus status = classify(
       chosen: chosen,
       settings: settings,
@@ -181,9 +180,9 @@ class StockScanner {
     );
 
     final List<String> warnings = <String>[...chosen.failedFilterDetails];
-    if (chosen.passesFilters && !strongScore) {
+    if (chosen.passesFilters && chosen.score < settings.minScoreCandidate) {
       warnings.add(
-          'Daily score ${chosen.score} is below the ${settings.minScoreStrong} strong-signal floor.');
+          'Daily score ${chosen.score} is below the ${settings.minScoreCandidate} candidate floor.');
     }
     if (hourlyRequired) {
       if (hourly == null) {
@@ -280,6 +279,7 @@ class StockScanner {
       sector: sector,
       sectorStrength: sectorStrength,
       dataTimestamp: clean.last.timestamp,
+      setupType: chosen.setupType,
     );
   }
 
@@ -296,12 +296,12 @@ class StockScanner {
     required bool hourlyConfirmed,
   }) {
     if (!chosen.passesFilters) return ScanStatus.nearMiss;
-    final bool strongScore = chosen.score >= settings.minScoreStrong;
-    if (strongScore && (!hourlyRequired || hourlyConfirmed)) {
+    final bool candidateScore = chosen.score >= settings.minScoreCandidate;
+    if (candidateScore && (!hourlyRequired || hourlyConfirmed)) {
       return ScanStatus.candidate;
     }
     if (chosen.score >= settings.minScoreWatchlist ||
-        (hourlyRequired && !hourlyAvailable && strongScore)) {
+        (hourlyRequired && !hourlyAvailable && candidateScore)) {
       return ScanStatus.watchlist;
     }
     return ScanStatus.nearMiss;

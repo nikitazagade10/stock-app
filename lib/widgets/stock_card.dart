@@ -96,6 +96,12 @@ class StockCard extends StatelessWidget {
                     color: tone,
                     background: toneSoft,
                   ),
+                  if (result.setupType != null)
+                    SignalPill(
+                      label: '${result.setupType!.toUpperCase()} SETUP',
+                      color: AppColors.muted,
+                      background: AppColors.background,
+                    ),
                   if (result.marketRegime != null)
                     SignalPill(
                       label: 'NIFTY ${result.marketRegime!.toUpperCase()}',

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-/// User-configurable thresholds for the V4 swing strategy.
+/// User-configurable thresholds for the V5 swing strategy.
 ///
 /// Every number the strategy uses at run time lives here, so the same build can
 /// run the live scanner, the backtest and the tests with different profiles
@@ -10,12 +10,12 @@ class ScannerSettings {
     this.rsiPeriod = 14,
     this.rsiMin = 52,
     this.rsiMax = 68,
-    this.rsiGateMin = 50,
-    this.rsiGateMax = 80,
+    this.rsiGateMin = 45,
+    this.rsiGateMax = 75,
     this.rsiSellMin = 32,
     this.rsiSellMax = 48,
     this.rsiSellGateMin = 25,
-    this.rsiSellGateMax = 50,
+    this.rsiSellGateMax = 55,
     this.emaShort = 20,
     this.emaMedium = 50,
     this.emaLong = 200,
@@ -23,18 +23,23 @@ class ScannerSettings {
     this.rsShortLookback = 20,
     this.rsLongLookback = 60,
     this.breakoutLookback = 20,
+    this.breakoutTolerancePct = 3.0,
     this.atrPeriod = 14,
     this.volumeLookback = 20,
-    this.volumeMultiplier = 1.5,
-    this.volumeStrongMultiplier = 2.0,
+    this.volumeMultiplier = 1.2,
+    this.volumeStrongMultiplier = 1.5,
     this.volatilityFilterEnabled = true,
     this.minAtrPct = 1.0,
     this.maxAtrPct = 8.0,
-    this.adxThreshold = 20,
-    this.adxScoreThreshold = 25,
+    this.adxThreshold = 15,
+    this.adxScoreThreshold = 18,
     this.minScoreStrong = 80,
-    this.minScoreWatchlist = 70,
-    this.minScoreWeak = 60,
+    this.minScoreCandidate = 70,
+    this.minScoreWatchlist = 65,
+    this.minScoreWeak = 50,
+    this.pullbackNearEmaShortPct = 1.0,
+    this.pullbackNearEmaMediumPct = 1.5,
+    this.reversalNearSupportPct = 2.0,
     this.minRewardRisk = 2.0,
     this.preferredRewardRisk = 2.5,
     this.maxStopDistancePct = 10,
@@ -51,13 +56,13 @@ class ScannerSettings {
     this.universeSize = 120,
     this.maxStaleDays = 4,
     this.hourlyConfirmationEnabled = true,
-    this.minHourlyScore = 15,
-    this.hourlyRsiBuyMin = 52,
-    this.hourlyRsiBuyMax = 70,
-    this.hourlyRsiSellMin = 30,
-    this.hourlyRsiSellMax = 48,
-    this.hourlyAdxThreshold = 20,
-    this.hourlyVolumeMultiplier = 1.2,
+    this.minHourlyScore = 10,
+    this.hourlyRsiBuyMin = 50,
+    this.hourlyRsiBuyMax = 72,
+    this.hourlyRsiSellMin = 28,
+    this.hourlyRsiSellMax = 50,
+    this.hourlyAdxThreshold = 15,
+    this.hourlyVolumeMultiplier = 0.8,
     this.riskPerTradePct = 0.5,
     this.maxOpenPositions = 3,
     this.maxPortfolioRiskPct = 1.5,
@@ -81,7 +86,7 @@ class ScannerSettings {
 
   /// RSI band that earns momentum points in the legacy strategy (BUY).
   ///
-  /// V4 scores RSI against the mandatory filter band, so a saved narrow band
+  /// V5 scores RSI on its own 50-70 band, so a saved narrow band
   /// cannot take points away from a setup the filter accepts.
   final double rsiMin;
   final double rsiMax;
@@ -108,6 +113,11 @@ class ScannerSettings {
   final int rsShortLookback;
   final int rsLongLookback;
   final int breakoutLookback;
+
+  /// How far below the prior high (or above the prior low) the close may sit
+  /// and still count as a near-level breakout setup. Default 3%.
+  final double breakoutTolerancePct;
+
   final int atrPeriod;
   final int volumeLookback;
 
@@ -137,11 +147,24 @@ class ScannerSettings {
   /// Daily score needed for a STRONG signal.
   final int minScoreStrong;
 
-  /// Daily score needed to appear as a watchlist signal.
+  /// Daily score needed to appear as a candidate signal (V5: 70).
+  final int minScoreCandidate;
+
+  /// Daily score needed to appear as a watchlist signal (V5: 65).
   final int minScoreWatchlist;
 
-  /// Daily score below which a setup is rejected outright.
+  /// Daily score below which a setup is rejected outright. The band between
+  /// this and [minScoreWatchlist] is a developing setup (50-64).
   final int minScoreWeak;
+
+  /// How close to EMA20 a pullback must come for its near-EMA points (1%).
+  final double pullbackNearEmaShortPct;
+
+  /// How close to EMA50 a pullback must come for its near-EMA points (1.5%).
+  final double pullbackNearEmaMediumPct;
+
+  /// How close to an EMA price must be for a reversal candle to count (2%).
+  final double reversalNearSupportPct;
 
   /// Minimum reward-to-risk for a qualified signal.
   final double minRewardRisk;
@@ -160,7 +183,7 @@ class ScannerSettings {
   /// Legacy switch: reject BUY when Nifty is not bullish, SELL when not bearish.
   final bool marketFilterEnabled;
 
-  /// V4 regime filter: reject BUY in a strongly bearish regime and SELL in a
+  /// V5 regime filter: reject BUY in a strongly bearish regime and SELL in a
   /// strongly bullish regime. A neutral regime is allowed.
   final bool marketRegimeFilterEnabled;
 
@@ -304,6 +327,7 @@ class ScannerSettings {
     int? rsShortLookback,
     int? rsLongLookback,
     int? breakoutLookback,
+    double? breakoutTolerancePct,
     int? atrPeriod,
     int? volumeLookback,
     double? volumeMultiplier,
@@ -315,8 +339,12 @@ class ScannerSettings {
     double? adxScoreThreshold,
     int? minScore,
     int? minScoreStrong,
+    int? minScoreCandidate,
     int? minScoreWatchlist,
     int? minScoreWeak,
+    double? pullbackNearEmaShortPct,
+    double? pullbackNearEmaMediumPct,
+    double? reversalNearSupportPct,
     double? minRewardRisk,
     double? preferredRewardRisk,
     double? maxStopDistancePct,
@@ -374,6 +402,8 @@ class ScannerSettings {
       rsShortLookback: rsShortLookback ?? this.rsShortLookback,
       rsLongLookback: rsLongLookback ?? this.rsLongLookback,
       breakoutLookback: breakoutLookback ?? this.breakoutLookback,
+      breakoutTolerancePct:
+          breakoutTolerancePct ?? this.breakoutTolerancePct,
       atrPeriod: atrPeriod ?? this.atrPeriod,
       volumeLookback: volumeLookback ?? this.volumeLookback,
       volumeMultiplier: volumeMultiplier ?? this.volumeMultiplier,
@@ -386,8 +416,15 @@ class ScannerSettings {
       adxThreshold: adxThreshold ?? this.adxThreshold,
       adxScoreThreshold: adxScoreThreshold ?? this.adxScoreThreshold,
       minScoreStrong: minScoreStrong ?? minScore ?? this.minScoreStrong,
+      minScoreCandidate: minScoreCandidate ?? this.minScoreCandidate,
       minScoreWatchlist: minScoreWatchlist ?? this.minScoreWatchlist,
       minScoreWeak: minScoreWeak ?? this.minScoreWeak,
+      pullbackNearEmaShortPct:
+          pullbackNearEmaShortPct ?? this.pullbackNearEmaShortPct,
+      pullbackNearEmaMediumPct:
+          pullbackNearEmaMediumPct ?? this.pullbackNearEmaMediumPct,
+      reversalNearSupportPct:
+          reversalNearSupportPct ?? this.reversalNearSupportPct,
       minRewardRisk: minRewardRisk ?? this.minRewardRisk,
       preferredRewardRisk: preferredRewardRisk ?? this.preferredRewardRisk,
       maxStopDistancePct: maxStopDistancePct ?? this.maxStopDistancePct,
@@ -493,6 +530,9 @@ class ScannerSettings {
     if (breakoutLookback < 5 || breakoutLookback > 120) {
       errors.add('Breakout lookback must be 5-120 sessions.');
     }
+    if (breakoutTolerancePct < 0 || breakoutTolerancePct > 10) {
+      errors.add('Breakout tolerance must be 0-10% of the level.');
+    }
     if (volumeMultiplier < 0.5 || volumeMultiplier > 10) {
       errors.add('Volume multiplier must be between 0.5 and 10.');
     }
@@ -508,9 +548,12 @@ class ScannerSettings {
     }
     if (minScoreStrong < 0 ||
         minScoreStrong > 100 ||
-        minScoreStrong < minScoreWatchlist) {
+        minScoreStrong < minScoreCandidate) {
       errors.add(
-          'Strong-signal minimum score must be 0-100 and at least the watchlist score.');
+          'Strong-candidate minimum score must be 0-100 and at least the candidate score.');
+    }
+    if (minScoreCandidate < minScoreWatchlist) {
+      errors.add('Candidate score must be at least the watchlist score.');
     }
     if (minScoreWatchlist < minScoreWeak) {
       errors.add('Watchlist score must be at least the weak-candidate score.');
@@ -565,7 +608,7 @@ class ScannerSettings {
 
   /// Bumped when a default changes, so a saved profile from an older build
   /// picks up the new value once instead of keeping the old default forever.
-  static const int scannerSchemaVersion = 2;
+  static const int scannerSchemaVersion = 4;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'schemaVersion': scannerSchemaVersion,
@@ -585,6 +628,7 @@ class ScannerSettings {
         'rsShortLookback': rsShortLookback,
         'rsLongLookback': rsLongLookback,
         'breakoutLookback': breakoutLookback,
+        'breakoutTolerancePct': breakoutTolerancePct,
         'atrPeriod': atrPeriod,
         'volumeLookback': volumeLookback,
         'volumeMultiplier': volumeMultiplier,
@@ -595,8 +639,12 @@ class ScannerSettings {
         'adxThreshold': adxThreshold,
         'adxScoreThreshold': adxScoreThreshold,
         'minScoreStrong': minScoreStrong,
+        'minScoreCandidate': minScoreCandidate,
         'minScoreWatchlist': minScoreWatchlist,
         'minScoreWeak': minScoreWeak,
+        'pullbackNearEmaShortPct': pullbackNearEmaShortPct,
+        'pullbackNearEmaMediumPct': pullbackNearEmaMediumPct,
+        'reversalNearSupportPct': reversalNearSupportPct,
         'minRewardRisk': minRewardRisk,
         'preferredRewardRisk': preferredRewardRisk,
         'maxStopDistancePct': maxStopDistancePct,
@@ -653,6 +701,22 @@ class ScannerSettings {
       bool boolOr(String key, bool fallbackValue) =>
           decoded[key] as bool? ?? fallbackValue;
       final int schema = intOr('schemaVersion', 1);
+      // Schema 4 (V5) changed several defaults. A saved profile that still
+      // holds the old default moves once; a value the user chose is kept.
+      double movedDouble(String key, double oldDefault, double newDefault) {
+        final double saved = doubleOr(key, newDefault);
+        return schema < scannerSchemaVersion && saved == oldDefault
+            ? newDefault
+            : saved;
+      }
+
+      int movedInt(String key, int oldDefault, int newDefault) {
+        final int saved = intOr(key, newDefault);
+        return schema < scannerSchemaVersion && saved == oldDefault
+            ? newDefault
+            : saved;
+      }
+
       final List<String> universe = (decoded['universe'] as List<dynamic>?)
               ?.whereType<String>()
               .toList() ??
@@ -661,14 +725,13 @@ class ScannerSettings {
         rsiPeriod: intOr('rsiPeriod', fallback.rsiPeriod),
         rsiMin: doubleOr('rsiMin', fallback.rsiMin),
         rsiMax: doubleOr('rsiMax', fallback.rsiMax),
-        rsiGateMin: doubleOr('rsiGateMin', fallback.rsiGateMin),
-        rsiGateMax: schema < scannerSchemaVersion
-            ? fallback.rsiGateMax
-            : doubleOr('rsiGateMax', fallback.rsiGateMax),
+        rsiGateMin: movedDouble('rsiGateMin', 50, fallback.rsiGateMin),
+        rsiGateMax: movedDouble('rsiGateMax', 80, fallback.rsiGateMax),
         rsiSellMin: doubleOr('rsiSellMin', fallback.rsiSellMin),
         rsiSellMax: doubleOr('rsiSellMax', fallback.rsiSellMax),
         rsiSellGateMin: doubleOr('rsiSellGateMin', fallback.rsiSellGateMin),
-        rsiSellGateMax: doubleOr('rsiSellGateMax', fallback.rsiSellGateMax),
+        rsiSellGateMax:
+            movedDouble('rsiSellGateMax', 50, fallback.rsiSellGateMax),
         emaShort: intOr('emaShort', fallback.emaShort),
         emaMedium: intOr('emaMedium', fallback.emaMedium),
         emaLong: intOr('emaLong', fallback.emaLong),
@@ -679,20 +742,31 @@ class ScannerSettings {
         atrPeriod: intOr('atrPeriod', fallback.atrPeriod),
         volumeLookback: intOr('volumeLookback', fallback.volumeLookback),
         volumeMultiplier:
-            doubleOr('volumeMultiplier', fallback.volumeMultiplier),
-        volumeStrongMultiplier: doubleOr(
-            'volumeStrongMultiplier', fallback.volumeStrongMultiplier),
+            movedDouble('volumeMultiplier', 1.5, fallback.volumeMultiplier),
+        breakoutTolerancePct: movedDouble(
+            'breakoutTolerancePct', 1.5, fallback.breakoutTolerancePct),
+        volumeStrongMultiplier: movedDouble('volumeStrongMultiplier', 2.0,
+            fallback.volumeStrongMultiplier),
         volatilityFilterEnabled: boolOr(
             'volatilityFilterEnabled', fallback.volatilityFilterEnabled),
         minAtrPct: doubleOr('minAtrPct', fallback.minAtrPct),
         maxAtrPct: doubleOr('maxAtrPct', fallback.maxAtrPct),
-        adxThreshold: doubleOr('adxThreshold', fallback.adxThreshold),
-        adxScoreThreshold:
-            doubleOr('adxScoreThreshold', fallback.adxScoreThreshold),
+        adxThreshold:
+            movedDouble('adxThreshold', 20, fallback.adxThreshold),
+        adxScoreThreshold: movedDouble(
+            'adxScoreThreshold', 25, fallback.adxScoreThreshold),
         minScoreStrong: intOr('minScoreStrong', fallback.minScoreStrong),
-        minScoreWatchlist:
-            intOr('minScoreWatchlist', fallback.minScoreWatchlist),
-        minScoreWeak: intOr('minScoreWeak', fallback.minScoreWeak),
+        minScoreCandidate:
+            intOr('minScoreCandidate', fallback.minScoreCandidate),
+        minScoreWatchlist: movedInt(
+            'minScoreWatchlist', 70, fallback.minScoreWatchlist),
+        minScoreWeak: movedInt('minScoreWeak', 60, fallback.minScoreWeak),
+        pullbackNearEmaShortPct: doubleOr('pullbackNearEmaShortPct',
+            fallback.pullbackNearEmaShortPct),
+        pullbackNearEmaMediumPct: doubleOr('pullbackNearEmaMediumPct',
+            fallback.pullbackNearEmaMediumPct),
+        reversalNearSupportPct: doubleOr(
+            'reversalNearSupportPct', fallback.reversalNearSupportPct),
         minRewardRisk: doubleOr('minRewardRisk', fallback.minRewardRisk),
         preferredRewardRisk:
             doubleOr('preferredRewardRisk', fallback.preferredRewardRisk),
@@ -720,19 +794,20 @@ class ScannerSettings {
         maxStaleDays: intOr('maxStaleDays', fallback.maxStaleDays),
         hourlyConfirmationEnabled: boolOr(
             'hourlyConfirmationEnabled', fallback.hourlyConfirmationEnabled),
-        minHourlyScore: intOr('minHourlyScore', fallback.minHourlyScore),
-        hourlyRsiBuyMin:
-            doubleOr('hourlyRsiBuyMin', fallback.hourlyRsiBuyMin),
-        hourlyRsiBuyMax:
-            doubleOr('hourlyRsiBuyMax', fallback.hourlyRsiBuyMax),
-        hourlyRsiSellMin:
-            doubleOr('hourlyRsiSellMin', fallback.hourlyRsiSellMin),
-        hourlyRsiSellMax:
-            doubleOr('hourlyRsiSellMax', fallback.hourlyRsiSellMax),
-        hourlyAdxThreshold:
-            doubleOr('hourlyAdxThreshold', fallback.hourlyAdxThreshold),
-        hourlyVolumeMultiplier: doubleOr(
-            'hourlyVolumeMultiplier', fallback.hourlyVolumeMultiplier),
+        minHourlyScore:
+            movedInt('minHourlyScore', 15, fallback.minHourlyScore),
+        hourlyRsiBuyMin: movedDouble(
+            'hourlyRsiBuyMin', 52, fallback.hourlyRsiBuyMin),
+        hourlyRsiBuyMax: movedDouble(
+            'hourlyRsiBuyMax', 70, fallback.hourlyRsiBuyMax),
+        hourlyRsiSellMin: movedDouble(
+            'hourlyRsiSellMin', 30, fallback.hourlyRsiSellMin),
+        hourlyRsiSellMax: movedDouble(
+            'hourlyRsiSellMax', 48, fallback.hourlyRsiSellMax),
+        hourlyAdxThreshold: movedDouble(
+            'hourlyAdxThreshold', 20, fallback.hourlyAdxThreshold),
+        hourlyVolumeMultiplier: movedDouble(
+            'hourlyVolumeMultiplier', 1.2, fallback.hourlyVolumeMultiplier),
         riskPerTradePct:
             doubleOr('riskPerTradePct', fallback.riskPerTradePct),
         maxOpenPositions: intOr('maxOpenPositions', fallback.maxOpenPositions),

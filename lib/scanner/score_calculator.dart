@@ -1,7 +1,9 @@
+import 'dart:math' as math;
+
 import '../models/scan_result.dart';
 import '../models/scanner_settings.dart';
 import 'indicator_calculator.dart';
-import 'v4_weights.dart';
+import 'strategy_weights.dart';
 
 /// A rating of one 0-1 ratio into a named tier, used for testable thresholds.
 String describeRatio(double? value, {int decimals = 2}) =>
@@ -15,6 +17,7 @@ class ScoreEvaluation {
     required this.factors,
     required this.filters,
     this.setup,
+    this.setupType,
   });
 
   final ScanDirection direction;
@@ -22,6 +25,9 @@ class ScoreEvaluation {
   final List<ScoreFactor> factors;
   final List<FilterCheck> filters;
   final TradeSetup? setup;
+
+  /// `Breakout` or `Pullback`, whichever setup scored higher.
+  final String? setupType;
 
   bool get passesFilters => filters.every((FilterCheck f) => f.passed);
 
@@ -36,16 +42,26 @@ class ScoreEvaluation {
     ..sort((ScoreFactor a, ScoreFactor b) => b.max.compareTo(a.max));
 }
 
-/// V4 daily BUY/SELL scorer.
+/// V5 daily BUY/SELL scorer.
 ///
 /// Every rule is computed from completed daily candles only. The scorer is pure:
 /// the same call produces the live signal and the backtest decision.
 ///
-/// BUY blocks (total 100): trend 20, relative strength 15, breakout 15,
-/// volume and liquidity 12, momentum 12, setup quality 16, reward-to-risk 10.
+/// BUY blocks (total 100): trend 25, relative strength 15, setup quality 20,
+/// volume and liquidity 10, momentum 15, reward-to-risk 15.
 /// The SELL model mirrors the evidence and is never `100 - buyScore`.
 class ScoreCalculator {
   const ScoreCalculator._();
+
+  /// RSI band that earns daily momentum points (BUY), independent of the
+  /// wider mandatory RSI filter band (45-75).
+  static const double rsiScoreMin = 50;
+  static const double rsiScoreMax = 70;
+  static const double rsiScoreSellMin = 30;
+  static const double rsiScoreSellMax = 50;
+
+  /// Close location that counts as a strong close (upper 30% of the bar).
+  static const double strongCloseThreshold = 0.70;
 
   static ScoreEvaluation evaluate({
     required IndicatorSnapshot snapshot,
@@ -69,7 +85,7 @@ class ScoreCalculator {
     final MacdValues? macd = snapshot.macd;
     final AdxValues? adx = snapshot.adx;
 
-    // ---- A. Trend strength (20) ------------------------------------------
+    // ---- A. Trend strength (25) ------------------------------------------
     final bool aboveShort = emaShort != null &&
         (isBuy ? snapshot.close > emaShort : snapshot.close < emaShort);
     final bool aboveMedium = emaMedium != null &&
@@ -79,41 +95,39 @@ class ScoreCalculator {
     final bool shortAboveMedium = emaShort != null &&
         emaMedium != null &&
         (isBuy ? emaShort > emaMedium : emaShort < emaMedium);
-    final bool mediumAboveLong = emaMedium != null &&
-        emaLong != null &&
-        (isBuy ? emaMedium > emaLong : emaMedium < emaLong);
     final bool shortSlopeOk =
         isBuy ? snapshot.emaShortRising : snapshot.emaShortFalling;
     final bool mediumSlopeOk =
         isBuy ? snapshot.emaMediumRising : snapshot.emaMediumFalling;
 
     int trendPoints = 0;
-    if (aboveShort) trendPoints += V4Weights.trendAboveEmaShort;
-    if (aboveMedium) trendPoints += V4Weights.trendAboveEmaMedium;
-    if (aboveLong) trendPoints += V4Weights.trendAboveEmaLong;
-    if (shortAboveMedium) trendPoints += V4Weights.trendEmaShortAboveMedium;
-    if (mediumAboveLong) trendPoints += V4Weights.trendEmaMediumAboveLong;
-    if (shortSlopeOk) trendPoints += V4Weights.trendEmaShortRising;
-    if (mediumSlopeOk) trendPoints += V4Weights.trendEmaMediumRising;
+    if (aboveShort) trendPoints += StrategyWeights.trendAboveEmaShort;
+    if (aboveMedium) trendPoints += StrategyWeights.trendAboveEmaMedium;
+    if (aboveLong) trendPoints += StrategyWeights.trendAboveEmaLong;
+    if (shortAboveMedium) trendPoints += StrategyWeights.trendShortAboveMedium;
+    if (mediumSlopeOk) trendPoints += StrategyWeights.trendMediumRising;
+    if (shortSlopeOk) trendPoints += StrategyWeights.trendShortRising;
 
     factors.add(ScoreFactor(
       key: 'trend',
       label: 'Trend strength',
       earned: trendPoints,
-      max: V4Weights.trendMax,
-      passed: trendPoints == V4Weights.trendMax,
+      max: StrategyWeights.trendMax,
+      passed: trendPoints == StrategyWeights.trendMax,
       note: 'Price ${_state(aboveShort, isBuy)} EMA${settings.emaShort}, '
           '${_state(aboveMedium, isBuy)} EMA${settings.emaMedium}, '
           '${_state(aboveLong, isBuy)} EMA${settings.emaLong}; '
           'EMA${settings.emaShort} ${_stack(shortAboveMedium, isBuy)} '
-          'EMA${settings.emaMedium}, EMA${settings.emaMedium} '
-          '${_stack(mediumAboveLong, isBuy)} EMA${settings.emaLong}; '
-          'EMA${settings.emaShort} ${shortSlopeOk ? (isBuy ? 'rising' : 'falling') : (isBuy ? 'not rising' : 'not falling')}, '
-          'EMA${settings.emaMedium} ${mediumSlopeOk ? (isBuy ? 'rising' : 'falling') : (isBuy ? 'not rising' : 'not falling')}.',
+          'EMA${settings.emaMedium}; '
+          'EMA${settings.emaShort} '
+          '${shortSlopeOk ? (isBuy ? 'rising' : 'falling') : (isBuy ? 'not rising' : 'not falling')}, '
+          'EMA${settings.emaMedium} '
+          '${mediumSlopeOk ? (isBuy ? 'rising' : 'falling') : (isBuy ? 'not rising' : 'not falling')}.',
     ));
     filters.add(FilterCheck(
       key: 'trend',
-      label: 'Close ${isBuy ? 'above' : 'below'} EMA${settings.emaMedium} and EMA${settings.emaLong}',
+      label:
+          'Close ${isBuy ? 'above' : 'below'} EMA${settings.emaMedium} and EMA${settings.emaLong}',
       passed: aboveMedium && aboveLong,
       detail: aboveMedium && aboveLong
           ? 'Close ${_price(snapshot.close)} is ${isBuy ? 'above' : 'below'} both long EMAs.'
@@ -127,42 +141,41 @@ class ScoreCalculator {
     final double? rsLong = snapshot.rsLong;
     int rsShortPoints = 0;
     int rsLongPoints = 0;
-    if (isBuy) {
-      if (rsShort != null) {
+    if (rsShort != null) {
+      if (isBuy) {
         rsShortPoints = rsShort > 3
-            ? V4Weights.rsShortStrong
+            ? StrategyWeights.rsShortStrong
             : rsShort > 1
-                ? V4Weights.rsShortModerate
+                ? StrategyWeights.rsShortModerate
                 : rsShort > 0
-                    ? V4Weights.rsShortWeak
+                    ? StrategyWeights.rsShortWeak
                     : 0;
-      }
-      if (rsLong != null) {
-        rsLongPoints = rsLong > 5
-            ? V4Weights.rsLongStrong
-            : rsLong > 2
-                ? V4Weights.rsLongModerate
-                : rsLong > 0
-                    ? V4Weights.rsLongWeak
-                    : 0;
-      }
-    } else {
-      if (rsShort != null) {
+      } else {
         rsShortPoints = rsShort < -3
-            ? V4Weights.rsShortStrong
+            ? StrategyWeights.rsShortStrong
             : rsShort < -1
-                ? V4Weights.rsShortModerate
+                ? StrategyWeights.rsShortModerate
                 : rsShort < 0
-                    ? V4Weights.rsShortWeak
+                    ? StrategyWeights.rsShortWeak
                     : 0;
       }
-      if (rsLong != null) {
+    }
+    if (rsLong != null) {
+      if (isBuy) {
+        rsLongPoints = rsLong > 5
+            ? StrategyWeights.rsLongStrong
+            : rsLong > 2
+                ? StrategyWeights.rsLongModerate
+                : rsLong > 0
+                    ? StrategyWeights.rsLongWeak
+                    : 0;
+      } else {
         rsLongPoints = rsLong < -5
-            ? V4Weights.rsLongStrong
+            ? StrategyWeights.rsLongStrong
             : rsLong < -2
-                ? V4Weights.rsLongModerate
+                ? StrategyWeights.rsLongModerate
                 : rsLong < 0
-                    ? V4Weights.rsLongWeak
+                    ? StrategyWeights.rsLongWeak
                     : 0;
       }
     }
@@ -171,8 +184,8 @@ class ScoreCalculator {
       key: 'relative_strength',
       label: 'Relative strength vs Nifty',
       earned: rsPoints,
-      max: V4Weights.relativeStrengthMax,
-      passed: rsPoints == V4Weights.relativeStrengthMax,
+      max: StrategyWeights.relativeStrengthMax,
+      passed: rsPoints == StrategyWeights.relativeStrengthMax,
       note: rsShort == null || rsLong == null
           ? 'Not enough benchmark history'
           : '${_signed(rsShort)} pts over ${settings.rsShortLookback}d '
@@ -181,7 +194,8 @@ class ScoreCalculator {
     ));
     filters.add(FilterCheck(
       key: 'relative_strength',
-      label: 'Positive ${settings.rsShortLookback}-day relative strength',
+      label: '${isBuy ? 'Positive' : 'Negative'} '
+          '${settings.rsShortLookback}-day relative strength',
       passed: isBuy ? (rsShort ?? 0) > 0 : (rsShort ?? 0) < 0,
       detail: rsShort == null
           ? 'Nifty history is missing, so relative strength cannot be computed.'
@@ -189,65 +203,79 @@ class ScoreCalculator {
               '${_signed(rsShort)} pts over ${settings.rsShortLookback} sessions.',
     ));
 
-    // ---- C. Breakout / breakdown quality (15) ----------------------------
+    // ---- C. Setup quality (20) -------------------------------------------
+    // Breakout and pullback are scored separately; the higher score is used.
+    final double? closeLocation = snapshot.closeLocationValue;
+    final double? closeQuality =
+        closeLocation == null ? null : (isBuy ? closeLocation : 1 - closeLocation);
+
     int breakoutPoints = 0;
-    bool breakoutConfirmed = false;
-    double? extensionAtr;
-    double extensionPct = 0;
-    if (priorHigh != null && priorLow != null && atr != null && atr > 0) {
+    bool nearLevel = false;
+    double? extensionPct;
+    if (priorHigh != null && priorLow != null) {
+      final double tolerance = settings.breakoutTolerancePct / 100;
+      nearLevel = isBuy
+          ? snapshot.close >= priorHigh * (1 - tolerance)
+          : snapshot.close <= priorLow * (1 + tolerance);
       final bool beyond = isBuy
           ? snapshot.close > priorHigh
           : snapshot.close < priorLow;
-      breakoutConfirmed = beyond;
-      if (beyond) breakoutPoints += V4Weights.breakoutConfirmed;
-
-      extensionAtr = isBuy
-          ? (snapshot.close - priorHigh) / atr
-          : (priorLow - snapshot.close) / atr;
+      if (beyond) {
+        breakoutPoints += StrategyWeights.breakoutAboveLevel;
+      } else if (nearLevel) {
+        breakoutPoints += StrategyWeights.breakoutNearLevel;
+      }
+      if (closeQuality != null &&
+          closeQuality >= strongCloseThreshold) {
+        breakoutPoints += StrategyWeights.breakoutStrongClose;
+      }
       extensionPct = isBuy
           ? (snapshot.close - priorHigh) / priorHigh * 100
           : (priorLow - snapshot.close) / priorLow * 100;
-
-      if (extensionAtr >= 0.1) {
-        breakoutPoints += V4Weights.breakoutAtrBuffer;
-      }
-      final double? closeLocation = snapshot.closeLocationValue;
-      if (closeLocation != null) {
-        final double quality = isBuy ? closeLocation : 1 - closeLocation;
-        if (quality >= 0.75) breakoutPoints += V4Weights.breakoutCloseLocation;
-      }
-      if (extensionAtr >= 0 && extensionAtr <= 0.5) {
-        breakoutPoints += V4Weights.breakoutEntryNearLevel;
-      }
     }
+
+    final bool aboveEmaMedium = emaMedium != null &&
+        (isBuy ? snapshot.close > emaMedium : snapshot.close < emaMedium);
+    final double? distanceShort = snapshot.distanceFromEmaShortPct;
+    final double? distanceMedium = snapshot.distanceFromEmaMediumPct;
+    final bool nearEmaShort = distanceShort != null &&
+        distanceShort.abs() <= settings.pullbackNearEmaShortPct;
+    final bool nearEmaMedium = distanceMedium != null &&
+        distanceMedium.abs() <= settings.pullbackNearEmaMediumPct;
+    final bool nearEma = nearEmaShort || nearEmaMedium;
+    final bool reversal =
+        isBuy ? snapshot.bullishReversal : snapshot.bearishReversal;
+
+    int pullbackPoints = 0;
+    if (aboveEmaMedium) pullbackPoints += StrategyWeights.pullbackAboveEma;
+    if (nearEma) pullbackPoints += StrategyWeights.pullbackNearEma;
+    if (reversal) pullbackPoints += StrategyWeights.pullbackReversal;
+
+    final int setupPoints = math.min(
+      math.max(breakoutPoints, pullbackPoints),
+      StrategyWeights.setupQualityMax,
+    );
+    final String setupType =
+        pullbackPoints > breakoutPoints ? 'Pullback' : 'Breakout';
     factors.add(ScoreFactor(
-      key: 'breakout',
-      label: isBuy ? 'Breakout quality' : 'Breakdown quality',
-      earned: breakoutPoints,
-      max: V4Weights.breakoutMax,
-      passed: breakoutPoints == V4Weights.breakoutMax,
-      note: isBuy
-          ? 'Close ${_price(snapshot.close)} vs prior ${settings.breakoutLookback}-day high '
-              '${_price(priorHigh)}; ${extensionAtr!.toStringAsFixed(2)} ATR beyond, '
-              '${extensionPct.toStringAsFixed(2)}% above the level.'
-          : 'Close ${_price(snapshot.close)} vs prior ${settings.breakoutLookback}-day low '
-              '${_price(priorLow)}; ${extensionAtr!.toStringAsFixed(2)} ATR beyond, '
-              '${extensionPct.toStringAsFixed(2)}% below the level.',
-    ));
-    filters.add(FilterCheck(
-      key: 'breakout',
-      label: isBuy
-          ? 'Close above the previous ${settings.breakoutLookback}-session high'
-          : 'Close below the previous ${settings.breakoutLookback}-session low',
-      passed: breakoutConfirmed,
-      detail: isBuy
-          ? 'Close ${_price(snapshot.close)} vs prior high ${_price(priorHigh)}.'
-          : 'Close ${_price(snapshot.close)} vs prior low ${_price(priorLow)}.',
+      key: 'setup_quality',
+      label: 'Setup quality',
+      earned: setupPoints,
+      max: StrategyWeights.setupQualityMax,
+      passed: setupPoints >= StrategyWeights.setupQualityMax,
+      note: 'Breakout ${breakoutPoints}pts (close ${_price(snapshot.close)} vs '
+          'prior ${settings.breakoutLookback}-day high ${_price(priorHigh)}, '
+          '${extensionPct == null ? 'no level' : '${_signed(extensionPct)}% beyond'}, '
+          'close at ${_percent(closeQuality)} of the bar). '
+          'Pullback ${pullbackPoints}pts (above EMA${settings.emaMedium}: '
+          '${aboveEmaMedium ? 'yes' : 'no'}, '
+          '${_signed(distanceShort)}% from EMA${settings.emaShort}, '
+          '${_signed(distanceMedium)}% from EMA${settings.emaMedium}, '
+          'reversal candle: ${reversal ? 'yes' : 'no'}). '
+          '$setupType setup used.',
     ));
 
     // ---- C2. Volatility band (mandatory filter) ---------------------------
-    // A swing trade needs a stock that moves enough to reach the target and
-    // not so much that the stop is a coin flip. This filter is new in schema 2.
     final double? atrPct =
         (atr != null && snapshot.close > 0) ? atr / snapshot.close * 100 : null;
     final bool volatilityOk = !settings.volatilityFilterEnabled ||
@@ -267,113 +295,115 @@ class ScoreCalculator {
                   '${_price(snapshot.close)}.',
     ));
 
-    // ---- D. Volume and liquidity (12) ------------------------------------
+    // ---- D. Volume and liquidity (10) ------------------------------------
     int volumePoints = 0;
     if (relVolume != null) {
       if (relVolume >= settings.volumeStrongMultiplier) {
-        volumePoints = V4Weights.volumeStrong;
+        volumePoints += StrategyWeights.volumeStrong;
       } else if (relVolume >= settings.volumeMultiplier) {
-        volumePoints = V4Weights.volumeGood;
-      } else if (relVolume >= 1.2) {
-        volumePoints = V4Weights.volumeMild;
+        volumePoints += StrategyWeights.volumeGood;
       }
     }
     final double? tradedValue = snapshot.averageTradedValue;
     final bool liquidityOk = !settings.liquidityEnabled ||
         ((tradedValue ?? 0) >= settings.minAverageTradedValue &&
             (snapshot.averageVolume ?? 0) >= settings.minAverageVolume);
-    if (liquidityOk) volumePoints += V4Weights.volumeLiquidity;
-    final bool healthyExpansion = relVolume != null &&
-        relVolume >= 1.2 &&
-        relVolume <= 3.0 &&
-        !snapshot.abnormalVolumeSpike;
-    if (healthyExpansion) volumePoints += V4Weights.volumeHealthyExpansion;
+    if (liquidityOk) volumePoints += StrategyWeights.volumeLiquidity;
+    if (snapshot.volumeAbovePrevious) {
+      volumePoints += StrategyWeights.volumeExpansion;
+    }
 
     factors.add(ScoreFactor(
       key: 'volume',
       label: 'Volume and liquidity',
       earned: volumePoints,
-      max: V4Weights.volumeMax,
-      passed: volumePoints == V4Weights.volumeMax,
+      max: StrategyWeights.volumeMax,
+      passed: volumePoints == StrategyWeights.volumeMax,
       note: relVolume == null
           ? 'No ${settings.volumeLookback}-session volume average available'
           : 'Signal volume ${describeRatio(relVolume)} the '
-              '${settings.volumeLookback}-session average; 20-day average traded value '
-              '${_rupees(tradedValue)}; '
-              '${healthyExpansion ? 'healthy expansion' : snapshot.abnormalVolumeSpike ? 'one-off spike' : 'no healthy expansion'}.',
+              '${settings.volumeLookback}-session average; 20-day average traded '
+              'value ${_rupees(tradedValue)}; volume '
+              '${snapshot.volumeAbovePrevious ? 'higher' : 'not higher'} than the '
+              'previous session.',
     ));
+    final bool pullbackVolumeOk = pullbackPoints >=
+            StrategyWeights.pullbackAboveEma + StrategyWeights.pullbackNearEma &&
+        liquidityOk;
+    final bool volumeFilterOk =
+        (relVolume != null && relVolume >= settings.volumeMultiplier) ||
+            pullbackVolumeOk;
     filters.add(FilterCheck(
       key: 'volume',
-      label:
-          'Volume at least ${settings.volumeMultiplier.toStringAsFixed(2)}x the average',
-      passed: relVolume != null && relVolume >= settings.volumeMultiplier,
+      label: 'Volume at least ${settings.volumeMultiplier.toStringAsFixed(2)}x '
+          'the average, or a valid pullback with liquidity',
+      passed: volumeFilterOk,
       detail: relVolume == null
           ? 'Volume average is unavailable.'
-          : '${describeRatio(relVolume)} of the ${settings.volumeLookback}-session average '
-              '(needs ${settings.volumeMultiplier.toStringAsFixed(2)}x).',
+          : '${describeRatio(relVolume)} of the ${settings.volumeLookback}-session '
+              'average (needs ${settings.volumeMultiplier.toStringAsFixed(2)}x, '
+              'or a pullback setup near an EMA with liquidity).',
     ));
     filters.add(FilterCheck(
       key: 'liquidity',
-      label: 'Sufficient liquidity',
+      label: 'Average traded value at least ${_rupees(settings.minAverageTradedValue)} '
+          'and volume at least ${_compact(settings.minAverageVolume)} shares',
       passed: liquidityOk,
       detail: !settings.liquidityEnabled
           ? 'Liquidity filter is switched off.'
           : '20-day average traded value ${_rupees(tradedValue)}, average volume '
-              '${_compact(snapshot.averageVolume)} shares (minimum '
-              '${_rupees(settings.minAverageTradedValue)} and '
-              '${_compact(settings.minAverageVolume)} shares).',
+              '${_compact(snapshot.averageVolume)} shares.',
     ));
 
-    // ---- E. Momentum (12) -------------------------------------------------
-    final double rsiGateLow = isBuy ? settings.rsiGateMin : settings.rsiSellGateMin;
-    final double rsiGateHigh = isBuy ? settings.rsiGateMax : settings.rsiSellGateMax;
-    // The scoring band must not be narrower than the mandatory RSI filter.
-    // A breakout often closes with RSI in the upper part of the allowed band
-    // (for example 70-75), and the old 52-68 band took its points away even
-    // though the filter accepted it.
-    final bool rsiScoreOk =
-        rsi != null && rsi >= rsiGateLow && rsi <= rsiGateHigh;
-    final bool adxRising = snapshot.adxRising;
-    // ADX is a lagging indicator and often dips on the first day of a fresh
-    // breakout. Points now follow the mandatory ADX filter, so a setup the
-    // filter accepts always keeps its points; the rising flag is shown only.
-    final bool adxPointsOk = adx != null && adx.adx >= settings.adxThreshold;
+    // ---- E. Momentum (15) -------------------------------------------------
+    final double rsiLow = isBuy ? rsiScoreMin : rsiScoreSellMin;
+    final double rsiHigh = isBuy ? rsiScoreMax : rsiScoreSellMax;
+    final bool rsiScoreOk = rsi != null && rsi >= rsiLow && rsi <= rsiHigh;
+    final bool adxPointsOk =
+        adx != null && adx.adx >= settings.adxScoreThreshold;
     final bool diOk = adx != null &&
         (isBuy ? adx.plusDi > adx.minusDi : adx.minusDi > adx.plusDi);
-    final bool macdOk =
-        macd != null && (isBuy ? macd.isBullish : macd.isBearish);
+    final bool macdOk = macd != null &&
+        (isBuy ? macd.isBullish : macd.isBearish);
+    final bool macdImproving = snapshot.macdHistogramImproving;
+    final double? previousRsi = snapshot.previousRsi;
+    final bool rsiRising = rsi != null &&
+        previousRsi != null &&
+        (isBuy ? rsi > previousRsi : rsi < previousRsi);
 
     int momentumPoints = 0;
-    if (rsiScoreOk) momentumPoints += V4Weights.momentumRsi;
-    if (adxPointsOk) momentumPoints += V4Weights.momentumAdx;
-    if (diOk) momentumPoints += V4Weights.momentumDi;
-    if (macdOk) momentumPoints += V4Weights.momentumMacd;
+    if (rsiScoreOk) momentumPoints += StrategyWeights.momentumRsi;
+    if (adxPointsOk) momentumPoints += StrategyWeights.momentumAdx;
+    if (diOk) momentumPoints += StrategyWeights.momentumDi;
+    if (macdOk || macdImproving) {
+      momentumPoints += StrategyWeights.momentumMacd;
+    }
+    if (rsiRising) momentumPoints += StrategyWeights.momentumRsiRising;
 
     factors.add(ScoreFactor(
       key: 'momentum',
       label: 'Momentum',
       earned: momentumPoints,
-      max: V4Weights.momentumMax,
-      passed: momentumPoints == V4Weights.momentumMax,
+      max: StrategyWeights.momentumMax,
+      passed: momentumPoints == StrategyWeights.momentumMax,
       note: rsi == null || macd == null || adx == null
           ? 'Momentum indicators are not ready'
-          : 'RSI ${rsi.toStringAsFixed(1)} (target '
-              '${rsiGateLow.toStringAsFixed(0)}-${rsiGateHigh.toStringAsFixed(0)}), '
+          : 'RSI ${rsi.toStringAsFixed(1)} '
+              '(${rsiLow.toStringAsFixed(0)}-${rsiHigh.toStringAsFixed(0)} scores, '
+              '${rsiRising ? 'rising' : 'not rising'}), '
               'ADX ${adx.adx.toStringAsFixed(1)} '
-              '(needs ${settings.adxThreshold.toStringAsFixed(0)}, '
-              '${adxRising ? 'rising' : 'not rising'}), '
+              '(needs ${settings.adxScoreThreshold.toStringAsFixed(0)}), '
               '+DI ${adx.plusDi.toStringAsFixed(1)} / -DI ${adx.minusDi.toStringAsFixed(1)}, '
-              'MACD ${macdOk ? (isBuy ? 'above signal' : 'below signal') : 'not confirmed'} '
-              '(histogram ${macd.histogram.toStringAsFixed(2)}).',
+              'MACD ${macdOk ? (isBuy ? 'above signal' : 'below signal') : macdImproving ? 'histogram improving' : 'not confirmed'}.',
     ));
     filters.add(FilterCheck(
       key: 'rsi',
-      label: 'RSI between ${rsiGateLow.toStringAsFixed(0)} and '
-          '${rsiGateHigh.toStringAsFixed(0)}',
-      passed: rsi != null && rsi >= rsiGateLow && rsi <= rsiGateHigh,
-      detail: rsi == null
-          ? 'RSI is unavailable.'
-          : 'RSI ${rsi.toStringAsFixed(1)}.',
+      label: 'RSI between ${settings.rsiGateMin.toStringAsFixed(0)} and '
+          '${settings.rsiGateMax.toStringAsFixed(0)}',
+      passed: rsi != null &&
+          rsi >= (isBuy ? settings.rsiGateMin : settings.rsiSellGateMin) &&
+          rsi <= (isBuy ? settings.rsiGateMax : settings.rsiSellGateMax),
+      detail: rsi == null ? 'RSI is unavailable.' : 'RSI ${rsi.toStringAsFixed(1)}.',
     ));
     filters.add(FilterCheck(
       key: 'adx',
@@ -382,7 +412,7 @@ class ScoreCalculator {
       detail: adx == null
           ? 'ADX is unavailable.'
           : 'ADX ${adx.adx.toStringAsFixed(1)} '
-              '(${adxRising ? 'rising' : 'not rising'}).',
+              '(${snapshot.adxRising ? 'rising' : 'not rising'}).',
     ));
     filters.add(FilterCheck(
       key: 'di',
@@ -393,60 +423,7 @@ class ScoreCalculator {
           : '+DI ${adx.plusDi.toStringAsFixed(1)}, -DI ${adx.minusDi.toStringAsFixed(1)}.',
     ));
 
-    // ---- F. Setup quality (16) -------------------------------------------
-    final double? contractionAtr = snapshot.atrContraction;
-    final double? contractionRange = snapshot.rangeCompression;
-    final bool hasContractionData =
-        contractionAtr != null || contractionRange != null;
-    final bool volatilityContraction = (contractionAtr != null &&
-            contractionAtr <= 0.85) ||
-        (contractionRange != null && contractionRange <= 0.75);
-    final double? baseVolume = snapshot.baseVolumeRatio;
-    final bool volumeContraction = baseVolume != null && baseVolume <= 0.85;
-    final double? closeLocation = snapshot.closeLocationValue;
-    final double? closeQuality =
-        closeLocation == null ? null : (isBuy ? closeLocation : 1 - closeLocation);
-    final bool strongClose = closeQuality != null && closeQuality >= 0.75;
-    final bool entryNearLevel =
-        breakoutConfirmed && extensionPct >= 0 && extensionPct <= 3.0;
-    final double? distancePct = snapshot.distanceFromEmaShortPct;
-    final double? emaExtensionPct =
-        distancePct == null ? null : (isBuy ? distancePct : -distancePct);
-    // A stock breaking to a 20-session high is often 6-8% above EMA20. The old
-    // 5% limit made a valid breakout lose these points on almost every scan, so
-    // the limit now allows the entry up to 8% above the short EMA.
-    final bool entryNearEma =
-        emaExtensionPct != null && emaExtensionPct >= 0 && emaExtensionPct <= 8.0;
-
-    int qualityPoints = 0;
-    // Points are only awarded when the history needed for the check exists.
-    if (hasContractionData && volatilityContraction) {
-      qualityPoints += V4Weights.qualityVolatilityContraction;
-    }
-    if (volumeContraction) {
-      qualityPoints += V4Weights.qualityVolumeContraction;
-    }
-    if (strongClose) qualityPoints += V4Weights.qualityCloseLocation;
-    if (entryNearLevel) qualityPoints += V4Weights.qualityEntryNearLevel;
-    if (entryNearEma) qualityPoints += V4Weights.qualityEntryNearEma;
-
-    factors.add(ScoreFactor(
-      key: 'setup_quality',
-      label: 'Setup quality',
-      earned: qualityPoints,
-      max: V4Weights.qualityMax,
-      passed: qualityPoints == V4Weights.qualityMax,
-      note: 'ATR ${describeRatio(contractionAtr)} of 40 sessions ago '
-          '(<= 0.85 scores), range ${describeRatio(contractionRange)} of 60 '
-          '(<= 0.75 scores); base volume ${describeRatio(baseVolume)} of the '
-          '50-session average (<= 0.85 scores); close at '
-          '${_percent(closeQuality)} of the bar range; entry '
-          '${_signed(extensionPct)}% beyond the level (0-3% scores) and '
-                        '${_signed(emaExtensionPct)}% from EMA${settings.emaShort} '
-              '(0-8% scores).',
-    ));
-
-    // ---- G. Setup and reward-to-risk (10) --------------------------------
+    // ---- F. Setup and reward-to-risk (15) --------------------------------
     final TradeSetup? setup = buildSetup(
       snapshot,
       settings,
@@ -457,25 +434,32 @@ class ScoreCalculator {
     if (setup != null) {
       final double rr = setup.rewardRisk;
       rrPoints = rr >= 3.0
-          ? V4Weights.rewardRiskExcellent
+          ? StrategyWeights.rewardRiskExcellent
           : rr >= 2.5
-              ? V4Weights.rewardRiskGood
-              : rr >= 2.2
-                  ? V4Weights.rewardRiskFair
-                  : rr >= 2.0
-                      ? V4Weights.rewardRiskMinimum
-                      : 0;
+              ? StrategyWeights.rewardRiskGood
+              : rr >= 2.0
+                  ? StrategyWeights.rewardRiskMinimum
+                  : 0;
+      final double stopPct = setup.risk / setup.entry * 100;
+      rrPoints += stopPct <= 5
+          ? StrategyWeights.stopTight
+          : stopPct <= 7
+              ? StrategyWeights.stopModerate
+              : stopPct <= settings.maxStopDistancePct
+                  ? StrategyWeights.stopWide
+                  : 0;
     }
     factors.add(ScoreFactor(
       key: 'reward_risk',
       label: 'Reward-to-risk',
       earned: rrPoints,
-      max: V4Weights.rewardRiskMax,
+      max: StrategyWeights.rewardRiskMax,
       passed: setup != null && setup.rewardRisk >= settings.minRewardRisk,
       note: setup == null
           ? 'No valid stop and target for this setup.'
           : '${setup.rewardRisk.toStringAsFixed(2)}R to target ${_price(setup.target)} '
-              'from entry ${_price(setup.entry)} with stop ${_price(setup.stop)}.',
+              'from entry ${_price(setup.entry)} with stop ${_price(setup.stop)}; '
+              'stop distance ${(setup.risk / setup.entry * 100).toStringAsFixed(2)}%.',
     ));
     final bool rrOk = setup != null && setup.rewardRisk >= settings.minRewardRisk;
     filters.add(FilterCheck(
@@ -547,16 +531,19 @@ class ScoreCalculator {
       factors: factors,
       filters: filters,
       setup: setup,
+      setupType: setupType,
     );
   }
 
-  /// Structure stop plus a realistic target.
+  /// Entry, structure stop and realistic target.
   ///
-  /// * entry  = the confirmed 1H close when supplied, otherwise the daily close
-  /// * stop   = beyond the recent swing and the broken level, plus 0.5 ATR
-  /// * target = the nearest major resistance/support from the prior 120
-  ///            sessions, or a measured move when no level is available
-  /// * setups wider than `maxStopDistancePct` of the entry are rejected
+  /// * entry  = the next tradable price above the signal bar high (BUY) or
+  ///            below its low (SELL), or the confirmed 1H close when supplied
+  /// * stop   = beyond the nearest swing support (BUY) / resistance (SELL)
+  ///            plus 0.5 ATR; the 20-session level is never used as a swing stop
+  /// * target = the nearest 120-session structure level above the entry,
+  ///            else a 2R move, capped at 6R
+  /// * Target 2 = entry + 3R
   static TradeSetup? buildSetup(
     IndicatorSnapshot snapshot,
     ScannerSettings settings,
@@ -564,56 +551,48 @@ class ScoreCalculator {
     double? entryOverride,
   }) {
     final double? atr = snapshot.atr;
-    final double entry = entryOverride ?? snapshot.close;
-    if (atr == null || atr <= 0 || entry <= 0) return null;
+    if (atr == null || atr <= 0) return null;
     final bool isBuy = direction == ScanDirection.buy;
-    final double? priorHigh = snapshot.priorHigh;
-    final double? priorLow = snapshot.priorLow;
-    final double level = isBuy ? (priorHigh ?? 0) : (priorLow ?? 0);
-    if (level <= 0) return null;
+
+    final double signalHigh = snapshot.signalHigh ?? snapshot.close;
+    final double signalLow = snapshot.signalLow ?? snapshot.close;
+    final double entry = entryOverride ??
+        (isBuy ? math.max(snapshot.close, signalHigh) : math.min(snapshot.close, signalLow));
+    if (entry <= 0) return null;
+
     final double? swing = isBuy ? snapshot.swingLow : snapshot.swingHigh;
     if (settings.requireStructureStop && swing == null) return null;
-
-    final double stop;
-    if (isBuy) {
-      final double support = swing == null ? level : (swing < level ? swing : level);
-      stop = support - atr * 0.5;
-    } else {
-      // For a breakdown the stop sits above both the broken level and the swing high.
-      final double swingHigh = swing ?? level;
-      final double resistance = swingHigh > level ? swingHigh : level;
-      stop = resistance + atr * 0.5;
-    }
-
+    final double stop = isBuy ? (swing ?? entry) - atr * 0.5 : (swing ?? entry) + atr * 0.5;
     final double risk = isBuy ? entry - stop : stop - entry;
     if (risk <= 0 || risk > entry * settings.maxStopDistancePct / 100) {
       return null;
     }
 
+    final double? priorHigh = snapshot.priorHigh;
+    final double? priorLow = snapshot.priorLow;
     final double range = (priorHigh ?? entry) - (priorLow ?? entry);
-    final double measuredMove = range > 0 ? range : risk * 2;
+    final double twoR = isBuy ? entry + risk * 2 : entry - risk * 2;
+    final double cap = isBuy ? entry + risk * 6 : entry - risk * 6;
+
     final double? structure =
         isBuy ? snapshot.structureHigh : snapshot.structureLow;
     double target;
-    if (isBuy) {
-      target = structure != null && structure > entry * 1.001
-          ? structure
-          : entry + measuredMove * 1.5;
-      final double cap = entry + risk * 6;
-      if (target > cap) target = cap;
+    if (structure != null &&
+        (isBuy ? structure > entry * 1.001 : structure < entry * 0.999)) {
+      target = isBuy
+          ? math.min(structure, cap)
+          : math.max(structure, cap);
     } else {
-      target = structure != null && structure < entry * 0.999
-          ? structure
-          : entry - measuredMove * 1.5;
-      final double floor = entry - risk * 6;
-      if (target < floor) target = floor;
-      if (target <= 0) return null;
+      target = twoR;
     }
     if (isBuy ? target <= entry : target >= entry) return null;
 
     double? target2;
     if (settings.target2Enabled) {
-      target2 = isBuy ? target + risk : target - risk;
+      final double threeR = isBuy ? entry + risk * 3 : entry - risk * 3;
+      target2 = isBuy
+          ? math.max(threeR, target + risk)
+          : math.min(threeR, target - risk);
       if (target2 <= 0 || (isBuy && target2 <= target) || (!isBuy && target2 >= target)) {
         target2 = null;
       }
@@ -625,8 +604,10 @@ class ScoreCalculator {
       atr: atr,
       range: range,
       target2: target2,
-      entrySource: entryOverride == null ? 'daily close' : 'confirmed 1H close',
-      structureLevel: level,
+      entrySource: entryOverride == null
+          ? (isBuy ? 'next price above signal high' : 'next price below signal low')
+          : 'confirmed 1H close',
+      structureLevel: isBuy ? priorHigh : priorLow,
     );
   }
 

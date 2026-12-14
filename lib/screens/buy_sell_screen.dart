@@ -27,6 +27,30 @@ class BuySellScreen extends StatefulWidget {
 class _BuySellScreenState extends State<BuySellScreen> {
   _View _view = _View.buy;
 
+  /// How many filter-failing stocks each side lists as "closest".
+  static const int _closestLimit = 10;
+
+  /// The stocks that nearly qualified: this side's direction, all filters not
+  /// passed, ranked by that side's score. They fill the tab when nothing else
+  /// qualifies, so the screen never looks broken after a real scan.
+  List<ScanResult> _closest(
+    List<ScanResult> results,
+    ScanDirection direction,
+  ) {
+    int sideScore(ScanResult r) =>
+        (direction == ScanDirection.buy ? r.buyScore : r.sellScore) ??
+            r.score;
+    final List<ScanResult> list = results
+        .where((ScanResult r) =>
+            r.hasData &&
+            r.status == ScanStatus.nearMiss &&
+            r.direction == direction)
+        .toList()
+      ..sort((ScanResult a, ScanResult b) =>
+          sideScore(b).compareTo(sideScore(a)));
+    return list.take(_closestLimit).toList();
+  }
+
   void _openDetail(ScanResult result) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -44,8 +68,16 @@ class _BuySellScreenState extends State<BuySellScreen> {
     final List<ScanResult> below = state.nearMisses;
     final List<ScanResult> buyWatches = state.buyWatchlist;
     final List<ScanResult> sellWatches = state.sellWatchlist;
-    final int buyCount = buy.length + buyWatches.length;
-    final int sellCount = sell.length + sellWatches.length;
+    final List<ScanResult> allResults =
+        state.lastScan?.results ?? const <ScanResult>[];
+    final List<ScanResult> buyClosest =
+        _closest(allResults, ScanDirection.buy);
+    final List<ScanResult> sellClosest =
+        _closest(allResults, ScanDirection.sell);
+    // The tab count must match the stocks listed in that tab: candidates,
+    // watches and the closest near-miss setups.
+    final int buyCount = buy.length + buyWatches.length + buyClosest.length;
+    final int sellCount = sell.length + sellWatches.length + sellClosest.length;
     // Only stocks with real data count as scored; stale or short series do not.
     final List<ScanResult> scoredResults = state.lastScan == null
         ? const <ScanResult>[]
@@ -84,8 +116,14 @@ class _BuySellScreenState extends State<BuySellScreen> {
       _View.sell => sellWatches,
       _View.below => below,
     };
+    final List<ScanResult> closest = switch (_view) {
+      _View.buy => buyClosest,
+      _View.sell => sellClosest,
+      _View.below => const <ScanResult>[],
+    };
 
-    final bool empty = candidates.isEmpty && watches.isEmpty;
+    final bool empty =
+        candidates.isEmpty && watches.isEmpty && closest.isEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -192,12 +230,13 @@ class _BuySellScreenState extends State<BuySellScreen> {
                 // update does not build the whole list.
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    itemCount: _itemCount(candidates, watches),
+                    itemCount: _itemCount(candidates, watches, closest),
                     itemBuilder: (BuildContext context, int index) => _itemAt(
                       index,
                       candidates,
                       watches,
-                      settings.minScore,
+                      closest,
+                      settings.minScoreCandidate,
                     ),
                   ),
           ),
@@ -208,15 +247,21 @@ class _BuySellScreenState extends State<BuySellScreen> {
 
   /// Header + cards for the buy/sell group, header + cards for the below
   /// group, then the footnote.
-  int _itemCount(List<ScanResult> candidates, List<ScanResult> watches) =>
+  int _itemCount(
+    List<ScanResult> candidates,
+    List<ScanResult> watches,
+    List<ScanResult> closest,
+  ) =>
       (candidates.isEmpty ? 0 : candidates.length + 1) +
       (watches.isEmpty ? 0 : watches.length + 1) +
+      (closest.isEmpty ? 0 : closest.length + 1) +
       1;
 
   Widget _itemAt(
     int index,
     List<ScanResult> candidates,
     List<ScanResult> watches,
+    List<ScanResult> closest,
     int minScore,
   ) {
     int cursor = index;
@@ -224,8 +269,8 @@ class _BuySellScreenState extends State<BuySellScreen> {
       if (cursor == 0) {
         return _GroupHeader(
           title: _view == _View.sell
-              ? 'Strong sell candidates'
-              : 'Strong buy candidates',
+              ? 'Sell candidates'
+              : 'Buy candidates',
           count: candidates.length,
           subtitle: 'Scored $minScore+ points on the latest scan.',
           color: _view == _View.sell ? AppColors.bearish : AppColors.bullish,
@@ -250,6 +295,22 @@ class _BuySellScreenState extends State<BuySellScreen> {
       }
       cursor -= 1;
       if (cursor < watches.length) return _card(watches[cursor]);
+      cursor -= watches.length;
+    }
+    if (closest.isNotEmpty) {
+      if (cursor == 0) {
+        return _GroupHeader(
+          title: _view == _View.sell
+              ? 'Closest sell setups'
+              : 'Closest buy setups',
+          count: closest.length,
+          subtitle: 'Highest scores that missed at least one mandatory filter — '
+              'not a signal. Open a card to see which check failed.',
+          color: AppColors.warning,
+        );
+      }
+      cursor -= 1;
+      if (cursor < closest.length) return _card(closest[cursor]);
     }
     return Padding(
       padding: const EdgeInsets.only(top: 8),

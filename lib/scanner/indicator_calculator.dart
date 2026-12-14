@@ -80,6 +80,16 @@ class IndicatorSnapshot {
     this.structureLow,
     this.averageTradedValue,
     this.abnormalVolumeSpike = false,
+    this.signalOpen,
+    this.signalHigh,
+    this.signalLow,
+    this.previousLow,
+    this.previousRsi,
+    this.macdHistogramImproving = false,
+    this.volumeAbovePrevious = false,
+    this.distanceFromEmaMediumPct,
+    this.bullishReversal = false,
+    this.bearishReversal = false,
   });
 
   final double close;
@@ -175,6 +185,33 @@ class IndicatorSnapshot {
   /// True when the signal volume is more than three times its 20-day average,
   /// which looks like a one-off block rather than healthy expansion.
   final bool abnormalVolumeSpike;
+
+  /// Open, high and low of the signal candle, used for the next entry price.
+  final double? signalOpen;
+  final double? signalHigh;
+  final double? signalLow;
+
+  /// Low of the session before the signal candle.
+  final double? previousLow;
+
+  /// RSI of the session before the signal candle.
+  final double? previousRsi;
+
+  /// True when the MACD histogram is larger than on the previous session.
+  final bool macdHistogramImproving;
+
+  /// True when the signal volume is higher than the previous session's.
+  final bool volumeAbovePrevious;
+
+  /// Signed distance of close from the medium EMA, in percent.
+  final double? distanceFromEmaMediumPct;
+
+  /// A bullish candle that closed in its upper half while price was near
+  /// EMA20 or EMA50: the pullback reversal candle.
+  final bool bullishReversal;
+
+  /// The bearish mirror of [bullishReversal].
+  final bool bearishReversal;
 
   bool get hasIndicators =>
       emaShort != null &&
@@ -524,6 +561,35 @@ class IndicatorCalculator {
         emaShortValue != null && emaShortValue > 0
             ? (closes[last] - emaShortValue) / emaShortValue * 100
             : null;
+    final double? emaMediumValue = emaMedium[last];
+    final double? distanceFromEmaMediumPct =
+        emaMediumValue != null && emaMediumValue > 0
+            ? (closes[last] - emaMediumValue) / emaMediumValue * 100
+            : null;
+    final double? previousRsi = last >= 1 ? rsiSeries[last - 1] : null;
+    final bool volumeAbovePrevious =
+        last >= 1 && volumes[last] > volumes[last - 1];
+    final MacdValues? macdNow = macd(closes);
+    final MacdValues? macdBefore =
+        last >= ScannerSettings.macdSlow + ScannerSettings.macdSignal
+            ? macd(closes.sublist(0, last))
+            : null;
+    final bool macdHistogramImproving = macdNow != null &&
+        macdBefore != null &&
+        macdNow.histogram > macdBefore.histogram;
+    final double reversalBand = settings.reversalNearSupportPct;
+    final bool nearSupport = (distanceFromEmaShortPct != null &&
+            distanceFromEmaShortPct.abs() <= reversalBand) ||
+        (distanceFromEmaMediumPct != null &&
+            distanceFromEmaMediumPct.abs() <= reversalBand);
+    final bool bullishReversal = signal.close > signal.open &&
+        closeLocationValue != null &&
+        closeLocationValue >= 0.5 &&
+        nearSupport;
+    final bool bearishReversal = signal.close < signal.open &&
+        closeLocationValue != null &&
+        closeLocationValue <= 0.5 &&
+        nearSupport;
 
     final List<double> benchmarkCloses =
         benchmarkCandles.map((Candle c) => c.close).toList(growable: false);
@@ -553,7 +619,7 @@ class IndicatorCalculator {
       }
     }
 
-    // ---- V4 additions ----------------------------------------------------
+    // ---- EMA slopes and ADX direction ------------------------------------
     final int slopeIndexV4 = last - settings.slopeLookback;
     bool emaShortRising = false;
     bool emaMediumRising = false;
@@ -627,8 +693,8 @@ class IndicatorCalculator {
       emaLong: emaLong[last],
       emaMediumSlope: mediumSlope,
       rsi: rsiSeries[last],
-      macd: macd(closes),
       adx: adxNow,
+      macd: macdNow,
       atr: atrValue,
       averageVolume: averageVolume,
       relativeVolume: relativeVolume,
@@ -666,6 +732,16 @@ class IndicatorCalculator {
       structureLow: structureLow,
       averageTradedValue: averageTradedValue,
       abnormalVolumeSpike: abnormalVolumeSpike,
+      signalOpen: signal.open,
+      signalHigh: signal.high,
+      signalLow: signal.low,
+      previousLow: last >= 1 ? lows[last - 1] : null,
+      previousRsi: previousRsi,
+      macdHistogramImproving: macdHistogramImproving,
+      volumeAbovePrevious: volumeAbovePrevious,
+      distanceFromEmaMediumPct: distanceFromEmaMediumPct,
+      bullishReversal: bullishReversal,
+      bearishReversal: bearishReversal,
     );
   }
 }
