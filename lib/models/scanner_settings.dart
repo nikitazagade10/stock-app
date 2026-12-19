@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-/// User-configurable thresholds for the V5 swing strategy.
+/// User-configurable thresholds for the V6 swing strategy.
 ///
 /// Every number the strategy uses at run time lives here, so the same build can
 /// run the live scanner, the backtest and the tests with different profiles
@@ -29,20 +29,20 @@ class ScannerSettings {
     this.volumeMultiplier = 1.2,
     this.volumeStrongMultiplier = 1.5,
     this.volatilityFilterEnabled = true,
-    this.minAtrPct = 1.0,
-    this.maxAtrPct = 8.0,
+    this.minAtrPct = 1.5,
+    this.maxAtrPct = 7.0,
     this.adxThreshold = 15,
     this.adxScoreThreshold = 18,
-    this.minScoreStrong = 80,
-    this.minScoreCandidate = 70,
-    this.minScoreWatchlist = 65,
+    this.minScoreStrong = 78,
+    this.minScoreCandidate = 68,
+    this.minScoreWatchlist = 62,
     this.minScoreWeak = 50,
     this.pullbackNearEmaShortPct = 1.0,
     this.pullbackNearEmaMediumPct = 1.5,
     this.reversalNearSupportPct = 2.0,
-    this.minRewardRisk = 2.0,
+    this.minRewardRisk = 1.5,
     this.preferredRewardRisk = 2.5,
-    this.maxStopDistancePct = 10,
+    this.maxStopDistancePct = 12,
     this.requireStructureStop = true,
     this.target2Enabled = true,
     this.marketFilterEnabled = false,
@@ -53,10 +53,10 @@ class ScannerSettings {
     this.liquidityEnabled = true,
     this.minAverageTradedValue = 50000000,
     this.minAverageVolume = 100000,
-    this.universeSize = 120,
+    this.universeSize = 250,
     this.maxStaleDays = 4,
     this.hourlyConfirmationEnabled = true,
-    this.minHourlyScore = 10,
+    this.minHourlyScore = 8,
     this.hourlyRsiBuyMin = 50,
     this.hourlyRsiBuyMax = 72,
     this.hourlyRsiSellMin = 28,
@@ -130,10 +130,10 @@ class ScannerSettings {
   /// Reject setups whose ATR sits outside the volatility band below.
   final bool volatilityFilterEnabled;
 
-  /// Minimum ATR as a percent of the close (default 1%).
+  /// Minimum ATR as a percent of the close (default 1.5%).
   final double minAtrPct;
 
-  /// Maximum ATR as a percent of the close (default 8%).
+  /// Maximum ATR as a percent of the close (default 7%).
   final double maxAtrPct;
 
   /// ADX level required by the mandatory filter.
@@ -144,17 +144,17 @@ class ScannerSettings {
   final double adxScoreThreshold;
 
   // ---- Classification -----------------------------------------------------
-  /// Daily score needed for a STRONG signal.
+  /// Daily score needed for a STRONG signal (V6: 78).
   final int minScoreStrong;
 
-  /// Daily score needed to appear as a candidate signal (V5: 70).
+  /// Daily score needed to appear as a candidate signal (V6: 68).
   final int minScoreCandidate;
 
-  /// Daily score needed to appear as a watchlist signal (V5: 65).
+  /// Daily score needed to appear as a watchlist signal (V6: 62).
   final int minScoreWatchlist;
 
   /// Daily score below which a setup is rejected outright. The band between
-  /// this and [minScoreWatchlist] is a developing setup (50-64).
+  /// this and [minScoreWatchlist] is a developing setup (50-61).
   final int minScoreWeak;
 
   /// How close to EMA20 a pullback must come for its near-EMA points (1%).
@@ -166,11 +166,12 @@ class ScannerSettings {
   /// How close to an EMA price must be for a reversal candle to count (2%).
   final double reversalNearSupportPct;
 
-  /// Minimum reward-to-risk for a qualified signal.
+  /// Minimum reward-to-risk for a qualified signal (V6: 1.5R, checked before
+  /// and after the 1H confirmation).
   final double minRewardRisk;
   final double preferredRewardRisk;
 
-  /// Maximum stop distance as a percentage of the entry price.
+  /// Maximum stop distance as a percentage of the entry price (V6: 12%).
   final double maxStopDistancePct;
 
   /// When true a setup without a valid structure stop is rejected.
@@ -183,7 +184,7 @@ class ScannerSettings {
   /// Legacy switch: reject BUY when Nifty is not bullish, SELL when not bearish.
   final bool marketFilterEnabled;
 
-  /// V5 regime filter: reject BUY in a strongly bearish regime and SELL in a
+  /// V6 regime filter: reject BUY in a strongly bearish regime and SELL in a
   /// strongly bullish regime. A neutral regime is allowed.
   final bool marketRegimeFilterEnabled;
 
@@ -608,7 +609,7 @@ class ScannerSettings {
 
   /// Bumped when a default changes, so a saved profile from an older build
   /// picks up the new value once instead of keeping the old default forever.
-  static const int scannerSchemaVersion = 4;
+  static const int scannerSchemaVersion = 5;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'schemaVersion': scannerSchemaVersion,
@@ -701,20 +702,31 @@ class ScannerSettings {
       bool boolOr(String key, bool fallbackValue) =>
           decoded[key] as bool? ?? fallbackValue;
       final int schema = intOr('schemaVersion', 1);
-      // Schema 4 (V5) changed several defaults. A saved profile that still
-      // holds the old default moves once; a value the user chose is kept.
-      double movedDouble(String key, double oldDefault, double newDefault) {
-        final double saved = doubleOr(key, newDefault);
-        return schema < scannerSchemaVersion && saved == oldDefault
-            ? newDefault
-            : saved;
+
+      // Each move names the schema that changed a default. A saved value that
+      // still holds the older default follows the change once; a value the
+      // user chose is kept. Moves are applied in order, so a profile two
+      // schemas old walks through both steps.
+      double movedDouble(
+        String key,
+        double newDefault,
+        List<_DefaultMove> moves,
+      ) {
+        double saved = doubleOr(key, newDefault);
+        for (final _DefaultMove move in moves) {
+          if (schema < move.version && saved == move.from) saved = move.to;
+        }
+        return saved;
       }
 
-      int movedInt(String key, int oldDefault, int newDefault) {
-        final int saved = intOr(key, newDefault);
-        return schema < scannerSchemaVersion && saved == oldDefault
-            ? newDefault
-            : saved;
+      int movedInt(String key, int newDefault, List<_DefaultMove> moves) {
+        int saved = intOr(key, newDefault);
+        for (final _DefaultMove move in moves) {
+          if (schema < move.version && saved == move.from) {
+            saved = move.to.toInt();
+          }
+        }
+        return saved;
       }
 
       final List<String> universe = (decoded['universe'] as List<dynamic>?)
@@ -725,13 +737,21 @@ class ScannerSettings {
         rsiPeriod: intOr('rsiPeriod', fallback.rsiPeriod),
         rsiMin: doubleOr('rsiMin', fallback.rsiMin),
         rsiMax: doubleOr('rsiMax', fallback.rsiMax),
-        rsiGateMin: movedDouble('rsiGateMin', 50, fallback.rsiGateMin),
-        rsiGateMax: movedDouble('rsiGateMax', 80, fallback.rsiGateMax),
+        rsiGateMin: movedDouble(
+            'rsiGateMin', fallback.rsiGateMin, const <_DefaultMove>[
+          _DefaultMove(4, 50, 45),
+        ]),
+        rsiGateMax: movedDouble(
+            'rsiGateMax', fallback.rsiGateMax, const <_DefaultMove>[
+          _DefaultMove(4, 80, 75),
+        ]),
         rsiSellMin: doubleOr('rsiSellMin', fallback.rsiSellMin),
         rsiSellMax: doubleOr('rsiSellMax', fallback.rsiSellMax),
         rsiSellGateMin: doubleOr('rsiSellGateMin', fallback.rsiSellGateMin),
-        rsiSellGateMax:
-            movedDouble('rsiSellGateMax', 50, fallback.rsiSellGateMax),
+        rsiSellGateMax: movedDouble(
+            'rsiSellGateMax', fallback.rsiSellGateMax, const <_DefaultMove>[
+          _DefaultMove(4, 50, 55),
+        ]),
         emaShort: intOr('emaShort', fallback.emaShort),
         emaMedium: intOr('emaMedium', fallback.emaMedium),
         emaLong: intOr('emaLong', fallback.emaLong),
@@ -741,37 +761,70 @@ class ScannerSettings {
         breakoutLookback: intOr('breakoutLookback', fallback.breakoutLookback),
         atrPeriod: intOr('atrPeriod', fallback.atrPeriod),
         volumeLookback: intOr('volumeLookback', fallback.volumeLookback),
-        volumeMultiplier:
-            movedDouble('volumeMultiplier', 1.5, fallback.volumeMultiplier),
-        breakoutTolerancePct: movedDouble(
-            'breakoutTolerancePct', 1.5, fallback.breakoutTolerancePct),
-        volumeStrongMultiplier: movedDouble('volumeStrongMultiplier', 2.0,
-            fallback.volumeStrongMultiplier),
+        volumeMultiplier: movedDouble(
+            'volumeMultiplier', fallback.volumeMultiplier, const <_DefaultMove>[
+          _DefaultMove(4, 1.5, 1.2),
+        ]),
+        breakoutTolerancePct: movedDouble('breakoutTolerancePct',
+            fallback.breakoutTolerancePct, const <_DefaultMove>[
+          _DefaultMove(4, 1.5, 3.0),
+        ]),
+        volumeStrongMultiplier: movedDouble('volumeStrongMultiplier',
+            fallback.volumeStrongMultiplier, const <_DefaultMove>[
+          _DefaultMove(4, 2.0, 1.5),
+        ]),
         volatilityFilterEnabled: boolOr(
             'volatilityFilterEnabled', fallback.volatilityFilterEnabled),
-        minAtrPct: doubleOr('minAtrPct', fallback.minAtrPct),
-        maxAtrPct: doubleOr('maxAtrPct', fallback.maxAtrPct),
-        adxThreshold:
-            movedDouble('adxThreshold', 20, fallback.adxThreshold),
+        minAtrPct: movedDouble(
+            'minAtrPct', fallback.minAtrPct, const <_DefaultMove>[
+          _DefaultMove(5, 1.0, 1.5),
+        ]),
+        maxAtrPct: movedDouble(
+            'maxAtrPct', fallback.maxAtrPct, const <_DefaultMove>[
+          _DefaultMove(5, 8.0, 7.0),
+        ]),
+        adxThreshold: movedDouble(
+            'adxThreshold', fallback.adxThreshold, const <_DefaultMove>[
+          _DefaultMove(4, 20, 15),
+        ]),
         adxScoreThreshold: movedDouble(
-            'adxScoreThreshold', 25, fallback.adxScoreThreshold),
-        minScoreStrong: intOr('minScoreStrong', fallback.minScoreStrong),
-        minScoreCandidate:
-            intOr('minScoreCandidate', fallback.minScoreCandidate),
+            'adxScoreThreshold', fallback.adxScoreThreshold, const <_DefaultMove>[
+          _DefaultMove(4, 25, 18),
+        ]),
+        minScoreStrong: movedInt(
+            'minScoreStrong', fallback.minScoreStrong, const <_DefaultMove>[
+          _DefaultMove(5, 80, 78),
+        ]),
+        minScoreCandidate: movedInt(
+            'minScoreCandidate', fallback.minScoreCandidate, const <_DefaultMove>[
+          _DefaultMove(5, 70, 68),
+        ]),
         minScoreWatchlist: movedInt(
-            'minScoreWatchlist', 70, fallback.minScoreWatchlist),
-        minScoreWeak: movedInt('minScoreWeak', 60, fallback.minScoreWeak),
+            'minScoreWatchlist', fallback.minScoreWatchlist, const <_DefaultMove>[
+          _DefaultMove(4, 70, 65),
+          _DefaultMove(5, 65, 62),
+        ]),
+        minScoreWeak: movedInt(
+            'minScoreWeak', fallback.minScoreWeak, const <_DefaultMove>[
+          _DefaultMove(4, 60, 50),
+        ]),
         pullbackNearEmaShortPct: doubleOr('pullbackNearEmaShortPct',
             fallback.pullbackNearEmaShortPct),
         pullbackNearEmaMediumPct: doubleOr('pullbackNearEmaMediumPct',
             fallback.pullbackNearEmaMediumPct),
         reversalNearSupportPct: doubleOr(
             'reversalNearSupportPct', fallback.reversalNearSupportPct),
-        minRewardRisk: doubleOr('minRewardRisk', fallback.minRewardRisk),
+        minRewardRisk: movedDouble(
+            'minRewardRisk', fallback.minRewardRisk, const <_DefaultMove>[
+          _DefaultMove(5, 2.0, 1.5),
+        ]),
         preferredRewardRisk:
             doubleOr('preferredRewardRisk', fallback.preferredRewardRisk),
-        maxStopDistancePct:
-            doubleOr('maxStopDistancePct', fallback.maxStopDistancePct),
+        maxStopDistancePct: movedDouble(
+            'maxStopDistancePct', fallback.maxStopDistancePct,
+            const <_DefaultMove>[
+          _DefaultMove(5, 10, 12),
+        ]),
         requireStructureStop:
             boolOr('requireStructureStop', fallback.requireStructureStop),
         target2Enabled: boolOr('target2Enabled', fallback.target2Enabled),
@@ -790,24 +843,42 @@ class ScannerSettings {
             'minAverageTradedValue', fallback.minAverageTradedValue),
         minAverageVolume:
             doubleOr('minAverageVolume', fallback.minAverageVolume),
-        universeSize: intOr('universeSize', fallback.universeSize),
+        universeSize: movedInt(
+            'universeSize', fallback.universeSize, const <_DefaultMove>[
+          _DefaultMove(5, 120, 250),
+        ]),
         maxStaleDays: intOr('maxStaleDays', fallback.maxStaleDays),
         hourlyConfirmationEnabled: boolOr(
             'hourlyConfirmationEnabled', fallback.hourlyConfirmationEnabled),
-        minHourlyScore:
-            movedInt('minHourlyScore', 15, fallback.minHourlyScore),
+        minHourlyScore: movedInt(
+            'minHourlyScore', fallback.minHourlyScore, const <_DefaultMove>[
+          _DefaultMove(4, 15, 10),
+          _DefaultMove(5, 10, 8),
+        ]),
         hourlyRsiBuyMin: movedDouble(
-            'hourlyRsiBuyMin', 52, fallback.hourlyRsiBuyMin),
+            'hourlyRsiBuyMin', fallback.hourlyRsiBuyMin, const <_DefaultMove>[
+          _DefaultMove(4, 52, 50),
+        ]),
         hourlyRsiBuyMax: movedDouble(
-            'hourlyRsiBuyMax', 70, fallback.hourlyRsiBuyMax),
+            'hourlyRsiBuyMax', fallback.hourlyRsiBuyMax, const <_DefaultMove>[
+          _DefaultMove(4, 70, 72),
+        ]),
         hourlyRsiSellMin: movedDouble(
-            'hourlyRsiSellMin', 30, fallback.hourlyRsiSellMin),
+            'hourlyRsiSellMin', fallback.hourlyRsiSellMin, const <_DefaultMove>[
+          _DefaultMove(4, 30, 28),
+        ]),
         hourlyRsiSellMax: movedDouble(
-            'hourlyRsiSellMax', 48, fallback.hourlyRsiSellMax),
-        hourlyAdxThreshold: movedDouble(
-            'hourlyAdxThreshold', 20, fallback.hourlyAdxThreshold),
-        hourlyVolumeMultiplier: movedDouble(
-            'hourlyVolumeMultiplier', 1.2, fallback.hourlyVolumeMultiplier),
+            'hourlyRsiSellMax', fallback.hourlyRsiSellMax, const <_DefaultMove>[
+          _DefaultMove(4, 48, 50),
+        ]),
+        hourlyAdxThreshold: movedDouble('hourlyAdxThreshold',
+            fallback.hourlyAdxThreshold, const <_DefaultMove>[
+          _DefaultMove(4, 20, 15),
+        ]),
+        hourlyVolumeMultiplier: movedDouble('hourlyVolumeMultiplier',
+            fallback.hourlyVolumeMultiplier, const <_DefaultMove>[
+          _DefaultMove(4, 1.2, 0.8),
+        ]),
         riskPerTradePct:
             doubleOr('riskPerTradePct', fallback.riskPerTradePct),
         maxOpenPositions: intOr('maxOpenPositions', fallback.maxOpenPositions),
@@ -837,4 +908,13 @@ class ScannerSettings {
       return null;
     }
   }
+}
+
+/// One default change: [version] is the schema that introduced [to].
+class _DefaultMove {
+  const _DefaultMove(this.version, this.from, this.to);
+
+  final int version;
+  final double from;
+  final double to;
 }

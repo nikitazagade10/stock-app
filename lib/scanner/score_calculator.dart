@@ -42,7 +42,7 @@ class ScoreEvaluation {
     ..sort((ScoreFactor a, ScoreFactor b) => b.max.compareTo(a.max));
 }
 
-/// V5 daily BUY/SELL scorer.
+/// V6 daily BUY/SELL scorer.
 ///
 /// Every rule is computed from completed daily candles only. The scorer is pure:
 /// the same call produces the live signal and the backtest decision.
@@ -53,12 +53,24 @@ class ScoreEvaluation {
 class ScoreCalculator {
   const ScoreCalculator._();
 
-  /// RSI band that earns daily momentum points (BUY), independent of the
-  /// wider mandatory RSI filter band (45-75).
+  /// RSI band that earns full daily momentum points (BUY).
   static const double rsiScoreMin = 50;
   static const double rsiScoreMax = 70;
   static const double rsiScoreSellMin = 30;
   static const double rsiScoreSellMax = 50;
+
+  /// Wider RSI band that earns half momentum points (BUY: 45-50 and 70-75,
+  /// SELL: 25-30 and 50-55).
+  static const double rsiPartialMin = 45;
+  static const double rsiPartialMax = 75;
+  static const double rsiSellPartialMin = 25;
+  static const double rsiSellPartialMax = 55;
+
+  /// Relative volume above this earns the lowest volume band.
+  static const double volumeAboveAverage = 1.0;
+
+  /// RSI is a score point only in V6, never a mandatory filter.
+  /// ADX, DI direction and relative volume are score points only too.
 
   /// Close location that counts as a strong close (upper 30% of the bar).
   static const double strongCloseThreshold = 0.70;
@@ -125,14 +137,23 @@ class ScoreCalculator {
           '${mediumSlopeOk ? (isBuy ? 'rising' : 'falling') : (isBuy ? 'not rising' : 'not falling')}.',
     ));
     filters.add(FilterCheck(
-      key: 'trend',
-      label:
-          'Close ${isBuy ? 'above' : 'below'} EMA${settings.emaMedium} and EMA${settings.emaLong}',
-      passed: aboveMedium && aboveLong,
-      detail: aboveMedium && aboveLong
-          ? 'Close ${_price(snapshot.close)} is ${isBuy ? 'above' : 'below'} both long EMAs.'
+      key: 'ema_medium',
+      label: 'Close ${isBuy ? 'above' : 'below'} EMA${settings.emaMedium}',
+      passed: aboveMedium,
+      detail: aboveMedium
+          ? 'Close ${_price(snapshot.close)} is ${isBuy ? 'above' : 'below'} '
+              'EMA${settings.emaMedium} (${_price(emaMedium)}).'
           : 'Close ${_price(snapshot.close)} must be ${isBuy ? 'above' : 'below'} '
-              'EMA${settings.emaMedium} (${_price(emaMedium)}) and '
+              'EMA${settings.emaMedium} (${_price(emaMedium)}).',
+    ));
+    filters.add(FilterCheck(
+      key: 'ema_long',
+      label: 'Close ${isBuy ? 'above' : 'below'} EMA${settings.emaLong}',
+      passed: aboveLong,
+      detail: aboveLong
+          ? 'Close ${_price(snapshot.close)} is ${isBuy ? 'above' : 'below'} '
+              'EMA${settings.emaLong} (${_price(emaLong)}).'
+          : 'Close ${_price(snapshot.close)} must be ${isBuy ? 'above' : 'below'} '
               'EMA${settings.emaLong} (${_price(emaLong)}).',
     ));
 
@@ -281,7 +302,7 @@ class ScoreCalculator {
     final bool volatilityOk = !settings.volatilityFilterEnabled ||
         (atrPct != null &&
             atrPct >= settings.minAtrPct &&
-            atrPct <= settings.maxAtrPct);
+            atrPct <= settings.maxAtrPct + 1e-9);
     filters.add(FilterCheck(
       key: 'volatility',
       label: 'ATR between ${settings.minAtrPct.toStringAsFixed(1)}% and '
@@ -302,12 +323,16 @@ class ScoreCalculator {
         volumePoints += StrategyWeights.volumeStrong;
       } else if (relVolume >= settings.volumeMultiplier) {
         volumePoints += StrategyWeights.volumeGood;
+      } else if (relVolume > volumeAboveAverage) {
+        volumePoints += StrategyWeights.volumeAboveAverage;
       }
     }
     final double? tradedValue = snapshot.averageTradedValue;
-    final bool liquidityOk = !settings.liquidityEnabled ||
-        ((tradedValue ?? 0) >= settings.minAverageTradedValue &&
-            (snapshot.averageVolume ?? 0) >= settings.minAverageVolume);
+    final bool tradedValueOk = !settings.liquidityEnabled ||
+        (tradedValue ?? 0) >= settings.minAverageTradedValue;
+    final bool averageVolumeOk = !settings.liquidityEnabled ||
+        (snapshot.averageVolume ?? 0) >= settings.minAverageVolume;
+    final bool liquidityOk = tradedValueOk && averageVolumeOk;
     if (liquidityOk) volumePoints += StrategyWeights.volumeLiquidity;
     if (snapshot.volumeAbovePrevious) {
       volumePoints += StrategyWeights.volumeExpansion;
@@ -327,40 +352,55 @@ class ScoreCalculator {
               '${snapshot.volumeAbovePrevious ? 'higher' : 'not higher'} than the '
               'previous session.',
     ));
-    final bool pullbackVolumeOk = pullbackPoints >=
-            StrategyWeights.pullbackAboveEma + StrategyWeights.pullbackNearEma &&
-        liquidityOk;
-    final bool volumeFilterOk =
-        (relVolume != null && relVolume >= settings.volumeMultiplier) ||
-            pullbackVolumeOk;
+    // Relative volume is a score point only in V6, never a mandatory filter.
     filters.add(FilterCheck(
-      key: 'volume',
-      label: 'Volume at least ${settings.volumeMultiplier.toStringAsFixed(2)}x '
-          'the average, or a valid pullback with liquidity',
-      passed: volumeFilterOk,
-      detail: relVolume == null
-          ? 'Volume average is unavailable.'
-          : '${describeRatio(relVolume)} of the ${settings.volumeLookback}-session '
-              'average (needs ${settings.volumeMultiplier.toStringAsFixed(2)}x, '
-              'or a pullback setup near an EMA with liquidity).',
-    ));
-    filters.add(FilterCheck(
-      key: 'liquidity',
-      label: 'Average traded value at least ${_rupees(settings.minAverageTradedValue)} '
-          'and volume at least ${_compact(settings.minAverageVolume)} shares',
-      passed: liquidityOk,
+      key: 'liquidity_value',
+      label: 'Average traded value at least '
+          '${_rupees(settings.minAverageTradedValue)}',
+      passed: tradedValueOk,
       detail: !settings.liquidityEnabled
           ? 'Liquidity filter is switched off.'
-          : '20-day average traded value ${_rupees(tradedValue)}, average volume '
-              '${_compact(snapshot.averageVolume)} shares.',
+          : '20-day average traded value ${_rupees(tradedValue)}.',
+    ));
+    filters.add(FilterCheck(
+      key: 'liquidity_volume',
+      label: 'Average volume at least '
+          '${_compact(settings.minAverageVolume)} shares',
+      passed: averageVolumeOk,
+      detail: !settings.liquidityEnabled
+          ? 'Liquidity filter is switched off.'
+          : '20-day average volume ${_compact(snapshot.averageVolume)} shares.',
     ));
 
     // ---- E. Momentum (15) -------------------------------------------------
     final double rsiLow = isBuy ? rsiScoreMin : rsiScoreSellMin;
     final double rsiHigh = isBuy ? rsiScoreMax : rsiScoreSellMax;
-    final bool rsiScoreOk = rsi != null && rsi >= rsiLow && rsi <= rsiHigh;
-    final bool adxPointsOk =
-        adx != null && adx.adx >= settings.adxScoreThreshold;
+    final double rsiPartialLow =
+        isBuy ? rsiPartialMin : rsiSellPartialMin;
+    final double rsiPartialHigh =
+        isBuy ? rsiPartialMax : rsiSellPartialMax;
+
+    // RSI bands: full points inside 50-70 (SELL 30-50), half points inside
+    // 45-50 or 70-75 (SELL 25-30 or 50-55), else nothing.
+    int rsiPoints = 0;
+    if (rsi != null) {
+      if (rsi >= rsiLow && rsi <= rsiHigh) {
+        rsiPoints = StrategyWeights.momentumRsi;
+      } else if ((rsi >= rsiPartialLow && rsi < rsiLow) ||
+          (rsi > rsiHigh && rsi <= rsiPartialHigh)) {
+        rsiPoints = StrategyWeights.momentumRsiPartial;
+      }
+    }
+
+    // ADX bands: 3 points at 18 or more, 2 points at 15 to 18, else nothing.
+    int adxPoints = 0;
+    if (adx != null) {
+      if (adx.adx >= settings.adxScoreThreshold) {
+        adxPoints = StrategyWeights.momentumAdx;
+      } else if (adx.adx >= settings.adxThreshold) {
+        adxPoints = StrategyWeights.momentumAdxPartial;
+      }
+    }
     final bool diOk = adx != null &&
         (isBuy ? adx.plusDi > adx.minusDi : adx.minusDi > adx.plusDi);
     final bool macdOk = macd != null &&
@@ -371,9 +411,7 @@ class ScoreCalculator {
         previousRsi != null &&
         (isBuy ? rsi > previousRsi : rsi < previousRsi);
 
-    int momentumPoints = 0;
-    if (rsiScoreOk) momentumPoints += StrategyWeights.momentumRsi;
-    if (adxPointsOk) momentumPoints += StrategyWeights.momentumAdx;
+    int momentumPoints = rsiPoints + adxPoints;
     if (diOk) momentumPoints += StrategyWeights.momentumDi;
     if (macdOk || macdImproving) {
       momentumPoints += StrategyWeights.momentumMacd;
@@ -389,39 +427,16 @@ class ScoreCalculator {
       note: rsi == null || macd == null || adx == null
           ? 'Momentum indicators are not ready'
           : 'RSI ${rsi.toStringAsFixed(1)} '
-              '(${rsiLow.toStringAsFixed(0)}-${rsiHigh.toStringAsFixed(0)} scores, '
+              '(${rsiLow.toStringAsFixed(0)}-${rsiHigh.toStringAsFixed(0)} full, '
+              '${rsiPartialLow.toStringAsFixed(0)}-${rsiPartialHigh.toStringAsFixed(0)} half, '
               '${rsiRising ? 'rising' : 'not rising'}), '
               'ADX ${adx.adx.toStringAsFixed(1)} '
-              '(needs ${settings.adxScoreThreshold.toStringAsFixed(0)}), '
+              '(3 pts at ${settings.adxScoreThreshold.toStringAsFixed(0)}, 2 pts at '
+              '${settings.adxThreshold.toStringAsFixed(0)}), '
               '+DI ${adx.plusDi.toStringAsFixed(1)} / -DI ${adx.minusDi.toStringAsFixed(1)}, '
               'MACD ${macdOk ? (isBuy ? 'above signal' : 'below signal') : macdImproving ? 'histogram improving' : 'not confirmed'}.',
     ));
-    filters.add(FilterCheck(
-      key: 'rsi',
-      label: 'RSI between ${settings.rsiGateMin.toStringAsFixed(0)} and '
-          '${settings.rsiGateMax.toStringAsFixed(0)}',
-      passed: rsi != null &&
-          rsi >= (isBuy ? settings.rsiGateMin : settings.rsiSellGateMin) &&
-          rsi <= (isBuy ? settings.rsiGateMax : settings.rsiSellGateMax),
-      detail: rsi == null ? 'RSI is unavailable.' : 'RSI ${rsi.toStringAsFixed(1)}.',
-    ));
-    filters.add(FilterCheck(
-      key: 'adx',
-      label: 'ADX at least ${settings.adxThreshold.toStringAsFixed(0)}',
-      passed: adx != null && adx.adx >= settings.adxThreshold,
-      detail: adx == null
-          ? 'ADX is unavailable.'
-          : 'ADX ${adx.adx.toStringAsFixed(1)} '
-              '(${snapshot.adxRising ? 'rising' : 'not rising'}).',
-    ));
-    filters.add(FilterCheck(
-      key: 'di',
-      label: isBuy ? '+DI above -DI' : '-DI above +DI',
-      passed: diOk,
-      detail: adx == null
-          ? 'Directional indicators are unavailable.'
-          : '+DI ${adx.plusDi.toStringAsFixed(1)}, -DI ${adx.minusDi.toStringAsFixed(1)}.',
-    ));
+    // RSI, ADX, DI and relative volume are score points only in V6.
 
     // ---- F. Setup and reward-to-risk (15) --------------------------------
     final TradeSetup? setup = buildSetup(
@@ -439,7 +454,9 @@ class ScoreCalculator {
               ? StrategyWeights.rewardRiskGood
               : rr >= 2.0
                   ? StrategyWeights.rewardRiskMinimum
-                  : 0;
+                  : rr >= settings.minRewardRisk
+                      ? StrategyWeights.rewardRiskLow
+                      : 0;
       final double stopPct = setup.risk / setup.entry * 100;
       rrPoints += stopPct <= 5
           ? StrategyWeights.stopTight
@@ -509,7 +526,7 @@ class ScoreCalculator {
       detail: regimeDetail,
     ));
 
-    if (sectorStrength != null) {
+    if (sectorStrength != null && settings.sectorFilterEnabled) {
       final bool sectorOk = isBuy ? sectorStrength > 0 : sectorStrength < 0;
       filters.add(FilterCheck(
         key: 'sector',
@@ -541,8 +558,8 @@ class ScoreCalculator {
   ///            below its low (SELL), or the confirmed 1H close when supplied
   /// * stop   = beyond the nearest swing support (BUY) / resistance (SELL)
   ///            plus 0.5 ATR; the 20-session level is never used as a swing stop
-  /// * target = the nearest 120-session structure level above the entry,
-  ///            else a 2R move, capped at 6R
+  /// * target = the nearest 120-session structure level above the entry when
+  ///            it is at least 2R away, else a 2R move, capped at 6R
   /// * Target 2 = entry + 3R
   static TradeSetup? buildSetup(
     IndicatorSnapshot snapshot,
@@ -577,8 +594,11 @@ class ScoreCalculator {
     final double? structure =
         isBuy ? snapshot.structureHigh : snapshot.structureLow;
     double target;
-    if (structure != null &&
-        (isBuy ? structure > entry * 1.001 : structure < entry * 0.999)) {
+    // The structure level is used only when it sits at least 2R beyond the
+    // entry. Otherwise Target 1 is entry + 2R. Both are capped at 6R.
+    final bool structureUsable = structure != null &&
+        (isBuy ? structure >= twoR : structure <= twoR);
+    if (structureUsable) {
       target = isBuy
           ? math.min(structure, cap)
           : math.max(structure, cap);

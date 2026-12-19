@@ -142,29 +142,41 @@ class StockScanner {
     // missing series, so the card stays "pending" and the warning says why.
     final bool hourlyDataEmpty = hourlyCandles != null && hourlyCandles.isEmpty;
     HourlyEvaluation? hourly;
+    bool hourlyAwaitingNextSession = false;
     if (hourlyRequired &&
         hourlyCandles != null &&
-        hourlyCandles.isNotEmpty &&
-        chosen.passesFilters &&
-        chosen.score >= settings.minScoreWeak) {
-      hourly = HourlyConfirmation.evaluate(
-        candles: hourlyCandles,
-        direction: chosen.direction,
-        settings: settings,
-        dailyLevel: chosen.setup?.structureLevel,
+        hourlyCandles.isNotEmpty) {
+      // V6: the entry is the close of the first completed 1H bar of the
+      // session after the signal day. No 1H bar of the signal day is used
+      // as the entry.
+      final List<Candle> entrySeries = HourlyConfirmation.entrySeries(
+        hourlyCandles,
+        lastSession,
         now: evaluatedAt,
       );
-      // A confirmed entry is the last completed 1H close, so the plan and the
-      // reward-to-risk ratio are recalculated from that executable price.
-      if (hourly.meets(settings: settings, direction: chosen.direction)) {
-        final ScoreEvaluation repriced = ScoreCalculator.evaluate(
-          snapshot: snapshot,
-          settings: settings,
+      if (entrySeries.isEmpty) {
+        hourlyAwaitingNextSession =
+            chosen.passesFilters && chosen.score >= settings.minScoreWeak;
+      } else if (chosen.passesFilters &&
+          chosen.score >= settings.minScoreWeak) {
+        hourly = HourlyConfirmation.evaluate(
+          candles: entrySeries,
           direction: chosen.direction,
-          entryOverride: hourly.lastClose,
-          sectorStrength: sectorStrength,
+          settings: settings,
+          dailyLevel: chosen.setup?.structureLevel,
+          now: evaluatedAt,
         );
-        chosen = repriced;
+        // A confirmed entry is the close of that 1H bar, so the plan and the
+        // reward-to-risk ratio are recalculated from that executable price.
+        if (hourly.meets(settings: settings, direction: chosen.direction)) {
+          chosen = ScoreCalculator.evaluate(
+            snapshot: snapshot,
+            settings: settings,
+            direction: chosen.direction,
+            entryOverride: hourly.lastClose,
+            sectorStrength: sectorStrength,
+          );
+        }
       }
     }
     final bool hourlyConfirmed =
@@ -189,6 +201,10 @@ class StockScanner {
         if (!chosen.passesFilters) {
           warnings.add(
               '1H confirmation is skipped because a daily filter failed.');
+        } else if (hourlyAwaitingNextSession) {
+          warnings.add(
+              'Waiting for the first completed 1H bar of the session after the '
+              'signal day; the 1H check runs then and its close becomes the entry.');
         } else {
           warnings.add(hourlyDataEmpty
               ? 'FYERS returned no hourly candles for this symbol, so the 1H entry could not be checked.'

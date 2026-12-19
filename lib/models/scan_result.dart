@@ -273,8 +273,8 @@ class ScanResult {
   /// One-line status used by the UI.
   String get statusLabel => switch (status) {
         ScanStatus.candidate => direction == ScanDirection.buy
-            ? (score >= 80 ? 'STRONG CANDIDATE' : 'CANDIDATE')
-            : (score >= 80 ? 'STRONG SELL' : 'SELL CANDIDATE'),
+            ? (score >= 78 ? 'STRONG CANDIDATE' : 'CANDIDATE')
+            : (score >= 78 ? 'STRONG SELL' : 'SELL CANDIDATE'),
         ScanStatus.watchlist => 'WATCHLIST',
         ScanStatus.nearMiss => score >= 50 ? 'NOT A SIGNAL YET' : 'NO TRADE',
         ScanStatus.insufficientData => 'INSUFFICIENT DATA',

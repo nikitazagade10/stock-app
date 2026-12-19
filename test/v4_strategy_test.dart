@@ -12,7 +12,7 @@ import 'package:swing_scanner/scanner/strategy_weights.dart';
 
 import 'helpers/test_series.dart';
 
-/// A snapshot with every V5 input set, so each test can change one thing.
+/// A snapshot with every V6 input set, so each test can change one thing.
 IndicatorSnapshot snapshot({
   double close = 100,
   double? emaShort = 99.5,
@@ -28,7 +28,7 @@ IndicatorSnapshot snapshot({
   bool adxRising = true,
   double plusDi = 30,
   double minusDi = 15,
-  double? atr = 1,
+  double? atr = 2,
   double? relativeVolume = 1.6,
   double? averageVolume = 1000000,
   double? averageTradedValue = 100000000,
@@ -122,7 +122,7 @@ IndicatorSnapshot snapshot({
 void main() {
   const ScannerSettings settings = ScannerSettings();
 
-  group('V5 weights', () {
+  group('V6 weights', () {
     test('the six blocks total 100 points', () {
       expect(StrategyWeights.trendMax, 25);
       expect(StrategyWeights.relativeStrengthMax, 15);
@@ -134,7 +134,7 @@ void main() {
     });
   });
 
-  group('V5 daily BUY score', () {
+  group('V6 daily BUY score', () {
     test('a fully aligned setup scores 100 and passes every filter', () {
       final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
         snapshot: snapshot(),
@@ -258,11 +258,11 @@ void main() {
             direction: ScanDirection.buy,
           ).factors.firstWhere((ScoreFactor f) => f.key == 'reward_risk').earned;
 
-      // Entry 100, stop 97.5 => 2.5 risk; stop distance 2.5% => 5 points.
-      expect(rrPoints(105), 11); // 2.0R
-      expect(rrPoints(105.6), 11); // 2.24R
-      expect(rrPoints(106.3), 13); // 2.52R
-      expect(rrPoints(107.6), 15); // 3.04R
+      // Entry 100, stop 97 => 3 risk; stop distance 3% => 5 points.
+      expect(rrPoints(103), 11); // no structure within 2R: Target 1 = 106, 2.0R
+      expect(rrPoints(106), 11); // 2.0R
+      expect(rrPoints(107.5), 13); // 2.5R
+      expect(rrPoints(109), 15); // 3.0R
     });
 
     test('the structure stop sits beyond the swing support', () {
@@ -273,7 +273,7 @@ void main() {
       );
       final TradeSetup setup = evaluation.setup!;
       expect(setup.entry, 100);
-      expect(setup.stop, closeTo(97.5, 1e-9));
+      expect(setup.stop, closeTo(97, 1e-9));
       expect(setup.entrySource, 'next price above signal high');
       expect(setup.target, 110);
       expect(setup.target2, greaterThan(setup.target));
@@ -293,7 +293,7 @@ void main() {
     });
   });
 
-  group('V5 daily SELL score', () {
+  group('V6 daily SELL score', () {
     IndicatorSnapshot bearish() => snapshot(
           close: 100,
           emaShort: 100.5,
@@ -481,15 +481,17 @@ void main() {
       expect(momentumEarned(rsi: 70), 15);
     });
 
-    test('an RSI outside 50-70 loses the RSI points', () {
-      expect(momentumEarned(rsi: 72), 11);
-      // RSI 45 is also below the previous RSI, so the rising bonus is lost too.
-      expect(momentumEarned(rsi: 45), 9);
+    test('an RSI at the edge of 50-70 keeps partial points', () {
+      expect(momentumEarned(rsi: 72), 13); // 70-75 gives 2 RSI points
+      // RSI 45 is also below the previous RSI, so the rising bonus is lost.
+      expect(momentumEarned(rsi: 45), 11);
+      expect(momentumEarned(rsi: 40), 9);
     });
 
-    test('ADX points need 18, the filter needs only 15', () {
+    test('ADX points need 18 for full and 15 for partial', () {
       expect(momentumEarned(adx: 18), 15);
-      expect(momentumEarned(adx: 16), 12);
+      expect(momentumEarned(adx: 16), 14);
+      expect(momentumEarned(adx: 14), 12);
     });
   });
 
@@ -558,7 +560,49 @@ void main() {
       expect(evaluation.reasons.single, contains('60 completed hourly candles'));
     });
 
-    test('a rising hourly series scores the V5 20-point checks', () {
+    test('the entry series stops at the first 1H bar of the next session', () {
+      final DateTime signalSession = DateTime(2026, 12, 11);
+      List<Candle> session(
+        DateTime day,
+        int hours, {
+        required double start,
+      }) =>
+          <Candle>[
+            for (int i = 0; i < hours; i++)
+              Candle(
+                timestamp: DateTime.utc(
+                    day.year, day.month, day.day, 3 + i),
+                open: start + i,
+                high: start + i + 0.5,
+                low: start + i - 0.5,
+                close: start + i + 0.2,
+                volume: 1000,
+              ),
+          ];
+      final List<Candle> hourly = <Candle>[
+        ...session(DateTime(2026, 12, 10), 3, start: 100),
+        ...session(signalSession, 3, start: 101),
+        ...session(DateTime(2026, 12, 14), 3, start: 102),
+        ...session(DateTime(2026, 12, 15), 3, start: 103),
+      ];
+      final List<Candle> series = HourlyConfirmation.entrySeries(
+        hourly,
+        signalSession,
+        now: DateTime(2026, 12, 20),
+      );
+      expect(series.length, 6 + 1);
+      expect(series.last.close, closeTo(102.2, 1e-9));
+      expect(
+        HourlyConfirmation.entrySeries(
+          hourly,
+          DateTime(2026, 12, 16),
+          now: DateTime(2026, 12, 20),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a rising hourly series scores the V6 20-point checks', () {
       final HourlyEvaluation evaluation = HourlyConfirmation.evaluate(
         candles: hourlySeries(),
         direction: ScanDirection.buy,
@@ -571,25 +615,25 @@ void main() {
       expect(evaluation.score, inInclusiveRange(0, 20));
     });
 
-    test('meets() requires a usable series and 10 of 20', () {
+    test('meets() requires a usable series and 8 of 20', () {
       final DateTime stamp = DateTime(2026, 12, 6, 14);
       HourlyEvaluation evaluation({required int score, DateTime? at}) =>
           HourlyEvaluation(
             score: score,
             factors: const <ScoreFactor>[],
-            emaAligned: score >= 10,
-            priceActionPassed: score >= 10,
+            emaAligned: score >= 8,
+            priceActionPassed: score >= 8,
             reasons: const <String>[],
             lastClose: 100,
             lastTimestamp: at,
           );
 
       expect(
-          evaluation(score: 9, at: stamp)
+          evaluation(score: 7, at: stamp)
               .meets(settings: settings, direction: ScanDirection.buy),
           isFalse);
       expect(
-          evaluation(score: 10, at: stamp)
+          evaluation(score: 8, at: stamp)
               .meets(settings: settings, direction: ScanDirection.buy),
           isTrue);
       // No completed candle means no confirmation, whatever the score says.

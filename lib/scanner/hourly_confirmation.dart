@@ -36,7 +36,7 @@ class HourlyEvaluation {
 
   bool get isUsable => lastClose != null && lastTimestamp != null;
 
-  /// The V5 confirmation rule: a usable 1H series with at least 10 of 20 points.
+  /// The V6 confirmation gate: a usable 1H series with at least 8 of 20 points.
   bool meets({
     required ScannerSettings settings,
     required ScanDirection direction,
@@ -62,6 +62,35 @@ class HourlyConfirmation {
   static const int macdPoints = 3;
   static const int priceActionPoints = 3;
   static const int volumePoints = 2;
+
+  /// Hourly candles up to and including the first completed 1H bar of the
+  /// session after [signalSession].
+  ///
+  /// V6 runs the 1H check on the first completed 1H bar of the NEXT session.
+  /// No 1H bar from the signal day can be the entry. Returns an empty list
+  /// when that next-session bar does not exist yet.
+  static List<Candle> entrySeries(
+    List<Candle> hourly,
+    DateTime signalSession, {
+    DateTime? now,
+  }) {
+    final List<Candle> clean = cleanHourly(hourly, now: now);
+    int entryIndex = -1;
+    for (int i = 0; i < clean.length; i++) {
+      if (_istDate(clean[i].timestamp).isAfter(signalSession)) {
+        entryIndex = i;
+        break;
+      }
+    }
+    if (entryIndex < 0) return const <Candle>[];
+    return clean.sublist(0, entryIndex + 1);
+  }
+
+  /// Calendar day of [value] in India Standard Time.
+  static DateTime _istDate(DateTime value) {
+    final DateTime ist = value.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateTime(ist.year, ist.month, ist.day);
+  }
 
   /// Removes invalid, duplicate and still-forming hourly candles.
   ///

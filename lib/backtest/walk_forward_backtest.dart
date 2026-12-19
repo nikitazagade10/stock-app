@@ -18,7 +18,7 @@ enum BacktestStrategy {
   /// Strategy B: V4 daily rules, no 1H confirmation.
   v4Daily,
 
-  /// Strategy C: V4 daily rules plus the 1H entry confirmation.
+  /// Strategy C: V6 daily rules plus the 1H entry confirmation.
   v4With1h,
 }
 
@@ -55,6 +55,7 @@ class _Signal {
     required this.setup,
     required this.regime,
     this.sector,
+    this.entryPrice,
   });
 
   final String symbol;
@@ -64,6 +65,10 @@ class _Signal {
   final TradeSetup setup;
   final String regime;
   final String? sector;
+
+  /// Confirmed 1H close that becomes the fill price. Null fills at the next
+  /// daily open.
+  final double? entryPrice;
 }
 
 class _OpenTrade {
@@ -240,12 +245,17 @@ class WalkForwardBacktest {
     if (!chosen.passesFilters) return null;
     if (chosen.score < settings.minScoreCandidate) return null;
 
+    double? entryPrice;
     if (config.strategy == BacktestStrategy.v4With1h) {
       if (hourly == null || hourly.isEmpty) return null;
-      final List<Candle> hourlyToDecision =
-          _hourlyUpTo(hourly, candles[index].sessionDate);
+      // V6: the 1H check runs on the first completed bar of the NEXT session.
+      final List<Candle> entrySeries = HourlyConfirmation.entrySeries(
+        hourly,
+        candles[index].sessionDate,
+      );
+      if (entrySeries.isEmpty) return null;
       final HourlyEvaluation confirmation = HourlyConfirmation.evaluate(
-        candles: hourlyToDecision,
+        candles: entrySeries,
         direction: chosen.direction,
         settings: settings,
         dailyLevel: chosen.setup?.structureLevel,
@@ -256,6 +266,17 @@ class WalkForwardBacktest {
       )) {
         return null;
       }
+      // The fill is that 1H close, so risk, Target 1 and the reward-to-risk
+      // check are recomputed from it.
+      final ScoreEvaluation repriced = ScoreCalculator.evaluate(
+        snapshot: snapshot,
+        settings: settings,
+        direction: chosen.direction,
+        entryOverride: confirmation.lastClose,
+      );
+      if (!repriced.passesFilters || repriced.setup == null) return null;
+      chosen = repriced;
+      entryPrice = repriced.setup!.entry;
     }
 
     if (chosen.setup == null) return null;
@@ -267,6 +288,7 @@ class WalkForwardBacktest {
       setup: chosen.setup!,
       regime: regime,
       sector: sector,
+      entryPrice: entryPrice,
     );
   }
 
@@ -317,6 +339,7 @@ class WalkForwardBacktest {
         score: signal.score,
         candles: candles,
         entryIndex: signal.index + 1,
+        entryPrice: signal.entryPrice,
         setup: signal.setup,
         settings: settings,
         riskBudget: riskBudget,
@@ -354,16 +377,5 @@ class WalkForwardBacktest {
       }
     }
     return found < 0 ? const <Candle>[] : benchmark.sublist(0, found + 1);
-  }
-
-  /// Hourly candles that were complete by the 15:30 IST close of [session].
-  static List<Candle> _hourlyUpTo(List<Candle> hourly, DateTime session) {
-    // 15:30 IST equals 10:00 UTC. A one-hour candle starting at 15:15 is the
-    // last one that is complete then, so the cutoff is the close itself.
-    final DateTime closeUtc =
-        DateTime.utc(session.year, session.month, session.day, 10, 0);
-    return hourly
-        .where((Candle c) => !c.timestamp.add(const Duration(hours: 1)).isAfter(closeUtc))
-        .toList();
   }
 }

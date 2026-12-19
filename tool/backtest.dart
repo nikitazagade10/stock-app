@@ -1,8 +1,8 @@
 // Walk-forward backtest comparing Strategy A, B and C.
 //
 // A: the previous daily score (legacy weights, legacy gates).
-// B: the V5 daily score with mandatory filters.
-// C: V5 daily score plus the 1H entry confirmation.
+// B: the V6 daily score with mandatory filters.
+// C: V6 daily score plus the 1H entry confirmation.
 //
 // It uses the same FYERS history endpoints and the same 400-day window the app
 // fetches by default.
@@ -35,7 +35,7 @@ Options:
   --symbols=NSE:A-EQ,NSE:B-EQ   symbols to replay (default: the app universe)
   --horizon=10                  sessions after entry before a trade is closed
   --days=400                    calendar days of daily history to fetch
-  --min-score=80                strong-signal daily score floor
+  --min-score=78                strong-signal daily score floor
   --equity=100000               starting account equity in rupees
   --with-1h                     also evaluate Strategy C (1H confirmation)
   --hourly-days=120             calendar days of hourly history for Strategy C
@@ -166,7 +166,7 @@ Future<void> main(List<String> args) async {
     horizonDays: horizon,
   );
   final BacktestConfig v4 = BacktestConfig(
-    label: 'Strategy B: V5 daily score',
+    label: 'Strategy B: V6 daily score',
     settings: settings,
     strategy: BacktestStrategy.v4Daily,
     horizonDays: horizon,
@@ -206,7 +206,7 @@ Future<void> main(List<String> args) async {
     }
   }
   final BacktestConfig withHourly = BacktestConfig(
-    label: 'Strategy C: V5 daily + 1H confirmation',
+    label: 'Strategy C: V6 daily + 1H confirmation',
     settings: settings,
     strategy: BacktestStrategy.v4With1h,
     horizonDays: horizon,

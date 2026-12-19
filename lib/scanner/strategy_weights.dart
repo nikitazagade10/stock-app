@@ -1,4 +1,4 @@
-/// Point ceilings for the V5 100-point daily score.
+/// Point ceilings for the V6 100-point daily score.
 ///
 /// Mirrors the strategy tables exactly:
 /// trend 25, relative strength 15, setup quality 20, volume 10,
@@ -33,12 +33,15 @@ class StrategyWeights {
   // D. Volume and liquidity (10)
   static const int volumeStrong = 6;
   static const int volumeGood = 4;
+  static const int volumeAboveAverage = 2;
   static const int volumeLiquidity = 2;
   static const int volumeExpansion = 2;
 
   // E. Momentum (15)
   static const int momentumRsi = 4;
+  static const int momentumRsiPartial = 2;
   static const int momentumAdx = 3;
+  static const int momentumAdxPartial = 2;
   static const int momentumDi = 3;
   static const int momentumMacd = 3;
   static const int momentumRsiRising = 2;
@@ -47,6 +50,7 @@ class StrategyWeights {
   static const int rewardRiskExcellent = 10;
   static const int rewardRiskGood = 8;
   static const int rewardRiskMinimum = 6;
+  static const int rewardRiskLow = 3;
   static const int stopTight = 5;
   static const int stopModerate = 3;
   static const int stopWide = 1;
