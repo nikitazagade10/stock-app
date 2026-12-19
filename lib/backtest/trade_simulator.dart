@@ -12,7 +12,12 @@ import 'backtest_report.dart';
 class TradeSimulator {
   const TradeSimulator._();
 
-  /// Enters at the open of `candles[entryIndex]` and walks forward.
+  /// Enters at the open of `candles[entryIndex]`, or at [entryPrice] when that
+  /// price is given, and walks forward.
+  ///
+  /// V6 fills at the close of the confirmed 1H bar of the entry session, so
+  /// [entryPrice] is passed then and the exit scan starts on the next daily
+  /// bar: the earlier part of that day came before the entry.
   ///
   /// Returns null when the trade is not executable: a stop wider than the
   /// configured maximum, a reward-to-risk ratio below the minimum after the
@@ -27,20 +32,23 @@ class TradeSimulator {
     required ScannerSettings settings,
     required double riskBudget,
     required int horizonDays,
+    double? entryPrice,
     String? regime,
     String? sector,
   }) {
     if (entryIndex < 0 || entryIndex >= candles.length) return null;
     final int last = candles.length - 1;
+    final int firstExitIndex = entryPrice == null ? entryIndex : entryIndex + 1;
     final int horizonEnd = entryIndex + horizonDays;
     final int end = horizonEnd <= last ? horizonEnd : last;
-    if (end < entryIndex) return null;
+    if (end < firstExitIndex) return null;
 
     final Candle entryBar = candles[entryIndex];
     final bool isBuy = direction == ScanDirection.buy;
+    final double basePrice = entryPrice ?? entryBar.open;
     final double entry = isBuy
-        ? entryBar.open * (1 + settings.slippageBps / 10000)
-        : entryBar.open * (1 - settings.slippageBps / 10000);
+        ? basePrice * (1 + settings.slippageBps / 10000)
+        : basePrice * (1 - settings.slippageBps / 10000);
     final double stop = setup.stop;
     final double target = setup.target;
     final double? target2 = setup.target2;
@@ -97,7 +105,7 @@ class TradeSimulator {
       );
     }
 
-    for (int j = entryIndex; j <= end; j++) {
+    for (int j = firstExitIndex; j <= end; j++) {
       final Candle bar = candles[j];
       final bool afterTarget1 = target1Index != null && j > target1Index;
 

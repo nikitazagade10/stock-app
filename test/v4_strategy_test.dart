@@ -8,14 +8,14 @@ import 'package:swing_scanner/scanner/hourly_confirmation.dart';
 import 'package:swing_scanner/scanner/indicator_calculator.dart';
 import 'package:swing_scanner/scanner/score_calculator.dart';
 import 'package:swing_scanner/scanner/stock_scanner.dart';
-import 'package:swing_scanner/scanner/v4_weights.dart';
+import 'package:swing_scanner/scanner/strategy_weights.dart';
 
 import 'helpers/test_series.dart';
 
-/// A snapshot with every V4 input set, so each test can change one thing.
+/// A snapshot with every V6 input set, so each test can change one thing.
 IndicatorSnapshot snapshot({
   double close = 100,
-  double? emaShort = 98,
+  double? emaShort = 99.5,
   double? emaMedium = 96,
   double? emaLong = 90,
   bool emaShortRising = true,
@@ -23,15 +23,18 @@ IndicatorSnapshot snapshot({
   bool emaShortFalling = false,
   bool emaMediumFalling = false,
   double? rsi = 60,
+  double? previousRsi = 58,
   double? adx = 30,
   bool adxRising = true,
   double plusDi = 30,
   double minusDi = 15,
-  double? atr = 1,
-  double? relativeVolume = 2.2,
+  double? atr = 2,
+  double? relativeVolume = 1.6,
   double? averageVolume = 1000000,
   double? averageTradedValue = 100000000,
   bool abnormalVolumeSpike = false,
+  bool volumeAbovePrevious = true,
+  bool macdHistogramImproving = false,
   double? priorHigh = 99.6,
   double? priorLow = 95,
   double? swingLow = 98,
@@ -44,7 +47,14 @@ IndicatorSnapshot snapshot({
   double? rangeCompression = 0.7,
   double? baseVolumeRatio = 0.8,
   double? closeLocationValue = 0.9,
-  double? distanceFromEmaShortPct = 2,
+  double? distanceFromEmaShortPct = 0.5,
+  double? distanceFromEmaMediumPct,
+  double? signalOpen = 99,
+  double? signalHigh = 100,
+  double? signalLow = 98.5,
+  double? previousLow = 98,
+  bool bullishReversal = true,
+  bool bearishReversal = false,
   String benchmarkRegime = 'bullish',
 }) {
   final double? extensionAbove = priorHigh == null
@@ -66,16 +76,19 @@ IndicatorSnapshot snapshot({
     emaShortFalling: emaShortFalling,
     emaMediumFalling: emaMediumFalling,
     rsi: rsi,
+    previousRsi: previousRsi,
     adx: adx == null
         ? null
         : AdxValues(adx: adx, plusDi: plusDi, minusDi: minusDi),
     adxRising: adxRising,
     macd: const MacdValues(macd: 1.2, signal: 0.8, histogram: 0.4),
+    macdHistogramImproving: macdHistogramImproving,
     atr: atr,
     averageVolume: averageVolume,
     relativeVolume: relativeVolume,
     averageTradedValue: averageTradedValue,
     abnormalVolumeSpike: abnormalVolumeSpike,
+    volumeAbovePrevious: volumeAbovePrevious,
     priorHigh: priorHigh,
     priorLow: priorLow,
     rangeHigh: priorHigh,
@@ -93,6 +106,13 @@ IndicatorSnapshot snapshot({
     extensionAboveTrigger: extensionAbove,
     extensionBelowTrigger: extensionBelow,
     distanceFromEmaShortPct: distanceFromEmaShortPct,
+    distanceFromEmaMediumPct: distanceFromEmaMediumPct,
+    signalOpen: signalOpen,
+    signalHigh: signalHigh,
+    signalLow: signalLow,
+    previousLow: previousLow,
+    bullishReversal: bullishReversal,
+    bearishReversal: bearishReversal,
     benchmarkBullish: benchmarkRegime == 'bullish',
     benchmarkBearish: benchmarkRegime == 'bearish',
     benchmarkRegime: benchmarkRegime,
@@ -102,20 +122,19 @@ IndicatorSnapshot snapshot({
 void main() {
   const ScannerSettings settings = ScannerSettings();
 
-  group('V4 weights', () {
-    test('the seven blocks total 100 points', () {
-      expect(V4Weights.trendMax, 20);
-      expect(V4Weights.relativeStrengthMax, 15);
-      expect(V4Weights.breakoutMax, 15);
-      expect(V4Weights.volumeMax, 12);
-      expect(V4Weights.momentumMax, 12);
-      expect(V4Weights.qualityMax, 16);
-      expect(V4Weights.rewardRiskMax, 10);
-      expect(V4Weights.totalMax, 100);
+  group('V6 weights', () {
+    test('the six blocks total 100 points', () {
+      expect(StrategyWeights.trendMax, 25);
+      expect(StrategyWeights.relativeStrengthMax, 15);
+      expect(StrategyWeights.setupQualityMax, 20);
+      expect(StrategyWeights.volumeMax, 10);
+      expect(StrategyWeights.momentumMax, 15);
+      expect(StrategyWeights.rewardRiskMax, 15);
+      expect(StrategyWeights.totalMax, 100);
     });
   });
 
-  group('V4 daily BUY score', () {
+  group('V6 daily BUY score', () {
     test('a fully aligned setup scores 100 and passes every filter', () {
       final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
         snapshot: snapshot(),
@@ -126,9 +145,9 @@ void main() {
       expect(evaluation.passesFilters, isTrue,
           reason: evaluation.failedFilterDetails.join(' | '));
       expect(evaluation.setup, isNotNull);
-      expect(evaluation.setup!.rewardRisk, greaterThanOrEqualTo(2.0));
-      expect(evaluation.factors.fold<int>(0, (int s, ScoreFactor f) => s + f.max),
-          100);
+      expect(evaluation.setupType, 'Pullback');
+      expect(evaluation.factors.fold<int>(
+          0, (int s, ScoreFactor f) => s + f.max), 100);
     });
 
     test('a high score cannot pass a failed mandatory filter', () {
@@ -155,8 +174,7 @@ void main() {
       );
     });
 
-    test('a strong score without 1H confirmation is only a watchlist signal',
-        () {
+    test('a candidate score without 1H confirmation is only a watchlist', () {
       final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
         snapshot: snapshot(),
         settings: settings,
@@ -188,6 +206,7 @@ void main() {
       final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
         snapshot: snapshot(
           rsi: 80,
+          previousRsi: 70,
           adx: 10,
           adxRising: false,
           plusDi: 10,
@@ -195,11 +214,10 @@ void main() {
           relativeVolume: 1.0,
           rsShort: -1,
           rsLong: -2,
-          atrContraction: 1.2,
-          rangeCompression: 1.1,
-          baseVolumeRatio: 1.4,
           closeLocationValue: 0.2,
           distanceFromEmaShortPct: 12,
+          distanceFromEmaMediumPct: 14,
+          bullishReversal: false,
         ),
         settings: settings,
         direction: ScanDirection.buy,
@@ -222,7 +240,10 @@ void main() {
             snapshot: snapshot(rsShort: short, rsLong: long),
             settings: settings,
             direction: ScanDirection.buy,
-          ).factors.firstWhere((ScoreFactor f) => f.key == 'relative_strength').earned;
+          )
+              .factors
+              .firstWhere((ScoreFactor f) => f.key == 'relative_strength')
+              .earned;
 
       expect(points(3.5, 5.5), 15);
       expect(points(2, 4), 11);
@@ -230,30 +251,30 @@ void main() {
       expect(points(-1, -1), 0);
     });
 
-    test('reward-to-risk follows the 2.0 / 2.2 / 2.5 / 3.0 bands', () {
+    test('reward-to-risk and stop distance add up to 15 points', () {
       int rrPoints(double structureHigh) => ScoreCalculator.evaluate(
             snapshot: snapshot(structureHigh: structureHigh),
             settings: settings,
             direction: ScanDirection.buy,
           ).factors.firstWhere((ScoreFactor f) => f.key == 'reward_risk').earned;
 
-      // Entry 100, stop 97.5 => 2.5 risk. Target is the 120-day structure high.
-      expect(rrPoints(105), 6); // 2.0R
-      expect(rrPoints(105.6), 8); // 2.24R
-      expect(rrPoints(106.3), 9); // 2.52R
-      expect(rrPoints(107.6), 10); // 3.04R
+      // Entry 100, stop 97 => 3 risk; stop distance 3% => 5 points.
+      expect(rrPoints(103), 11); // no structure within 2R: Target 1 = 106, 2.0R
+      expect(rrPoints(106), 11); // 2.0R
+      expect(rrPoints(107.5), 13); // 2.5R
+      expect(rrPoints(109), 15); // 3.0R
     });
 
-    test('the structure stop sits beyond the swing and the broken level', () {
+    test('the structure stop sits beyond the swing support', () {
       final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
         snapshot: snapshot(),
         settings: settings,
         direction: ScanDirection.buy,
       );
       final TradeSetup setup = evaluation.setup!;
-      expect(setup.stop, lessThan(98));
       expect(setup.entry, 100);
-      expect(setup.entrySource, 'daily close');
+      expect(setup.stop, closeTo(97, 1e-9));
+      expect(setup.entrySource, 'next price above signal high');
       expect(setup.target, 110);
       expect(setup.target2, greaterThan(setup.target));
     });
@@ -272,17 +293,18 @@ void main() {
     });
   });
 
-  group('V4 daily SELL score', () {
+  group('V6 daily SELL score', () {
     IndicatorSnapshot bearish() => snapshot(
           close: 100,
-          emaShort: 102,
-          emaMedium: 105,
+          emaShort: 100.5,
+          emaMedium: 104,
           emaLong: 110,
           emaShortRising: false,
           emaMediumRising: false,
           emaShortFalling: true,
           emaMediumFalling: true,
           rsi: 40,
+          previousRsi: 42,
           plusDi: 12,
           minusDi: 30,
           priorHigh: 110,
@@ -294,7 +316,14 @@ void main() {
           rsShort: -4,
           rsLong: -6,
           closeLocationValue: 0.1,
-          distanceFromEmaShortPct: -2,
+          distanceFromEmaShortPct: -0.5,
+          distanceFromEmaMediumPct: -4,
+          signalOpen: 101,
+          signalHigh: 101.5,
+          signalLow: 100,
+          previousLow: 101,
+          bullishReversal: false,
+          bearishReversal: true,
           benchmarkRegime: 'bearish',
         );
 
@@ -385,67 +414,84 @@ void main() {
     });
   });
 
-  group('setup quality entry distance', () {
-    ScoreFactor qualityAt(double? distanceFromEmaShortPct) {
-      final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
-        snapshot: snapshot(
-          priorHigh: 95,
-          distanceFromEmaShortPct: distanceFromEmaShortPct,
-          atrContraction: 1.2,
-          rangeCompression: 1.2,
-          baseVolumeRatio: 1.2,
-          closeLocationValue: 0.5,
-        ),
-        settings: const ScannerSettings(),
-        direction: ScanDirection.buy,
-      );
-      return evaluation.factors
-          .firstWhere((ScoreFactor f) => f.key == 'setup_quality');
-    }
+  group('setup quality', () {
+    ScoreFactor qualityAt({
+      double? priorHigh = 101,
+      double? distanceFromEmaShortPct = 6,
+      double? closeLocationValue = 0.9,
+      bool bullishReversal = false,
+    }) =>
+        ScoreCalculator.evaluate(
+          snapshot: snapshot(
+            priorHigh: priorHigh,
+            distanceFromEmaShortPct: distanceFromEmaShortPct,
+            distanceFromEmaMediumPct: 6,
+            closeLocationValue: closeLocationValue,
+            bullishReversal: bullishReversal,
+          ),
+          settings: const ScannerSettings(),
+          direction: ScanDirection.buy,
+        ).factors.firstWhere((ScoreFactor f) => f.key == 'setup_quality');
 
-    test('a breakout 6% above EMA20 keeps the entry-near-EMA points', () {
-      expect(qualityAt(6).earned, 3);
-      expect(qualityAt(8).earned, 3);
+    test('a near-level breakout with a strong close earns 12 of 20', () {
+      expect(qualityAt().earned, 12);
     });
 
-    test('a breakout 9% above EMA20 loses them', () {
-      expect(qualityAt(9).earned, 0);
+    test('a close beyond the 20-day high earns 14 of 20', () {
+      expect(qualityAt(priorHigh: 99.6).earned, 14);
+    });
+
+    test('a pullback at EMA20 with a reversal candle earns 20 of 20', () {
+      expect(qualityAt(distanceFromEmaShortPct: 0.5, bullishReversal: true).earned,
+          20);
+    });
+
+    test('a close far beyond the level loses the near-level and strong-close points',
+        () {
+      // Close is 11% above the 20-day high and closes low in its range.
+      expect(
+        qualityAt(
+          priorHigh: 90,
+          distanceFromEmaShortPct: 12,
+          closeLocationValue: 0.4,
+        ).earned,
+        8,
+      );
     });
   });
 
-  group('momentum points follow the filter bands', () {
+  group('momentum points', () {
     int momentumEarned({
       double? rsi = 60,
+      double? previousRsi = 58,
       double adx = 30,
-      bool adxRising = true,
-    }) {
-      final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
-        snapshot: snapshot(rsi: rsi, adx: adx, adxRising: adxRising),
-        settings: const ScannerSettings(),
-        direction: ScanDirection.buy,
-      );
-      return evaluation.factors
-          .firstWhere((ScoreFactor f) => f.key == 'momentum')
-          .earned;
-    }
+    }) =>
+        ScoreCalculator.evaluate(
+          snapshot: snapshot(
+            rsi: rsi,
+            previousRsi: previousRsi,
+            adx: adx,
+          ),
+          settings: const ScannerSettings(),
+          direction: ScanDirection.buy,
+        ).factors.firstWhere((ScoreFactor f) => f.key == 'momentum').earned;
 
-    test('an RSI inside the allowed band keeps its points', () {
-      expect(momentumEarned(rsi: 60), 12);
-      expect(momentumEarned(rsi: 72), 12);
+    test('an RSI inside 50-70 earns its points and the rising bonus', () {
+      expect(momentumEarned(rsi: 60), 15);
+      expect(momentumEarned(rsi: 70), 15);
     });
 
-    test('a strong breakout close at RSI 76-80 keeps its RSI points', () {
-      expect(momentumEarned(rsi: 76), 12);
-      expect(momentumEarned(rsi: 80), 12);
+    test('an RSI at the edge of 50-70 keeps partial points', () {
+      expect(momentumEarned(rsi: 72), 13); // 70-75 gives 2 RSI points
+      // RSI 45 is also below the previous RSI, so the rising bonus is lost.
+      expect(momentumEarned(rsi: 45), 11);
+      expect(momentumEarned(rsi: 40), 9);
     });
 
-    test('an RSI above the allowed band scores no RSI points', () {
-      expect(momentumEarned(rsi: 82), 9);
-    });
-
-    test('ADX points follow the ADX filter, not the rising flag', () {
-      expect(momentumEarned(adx: 32, adxRising: false), 12);
-      expect(momentumEarned(adx: 21, adxRising: false), 12);
+    test('ADX points need 18 for full and 15 for partial', () {
+      expect(momentumEarned(adx: 18), 15);
+      expect(momentumEarned(adx: 16), 14);
+      expect(momentumEarned(adx: 14), 12);
     });
   });
 
@@ -468,18 +514,6 @@ void main() {
     test('a stock that is too quiet or too wild fails', () {
       expect(volatilityCheck(atr: 0.5).passed, isFalse);
       expect(volatilityCheck(atr: 9).passed, isFalse);
-    });
-
-    test('the band can be switched off', () {
-      final ScoreEvaluation evaluation = ScoreCalculator.evaluate(
-        snapshot: snapshot(atr: 0.5),
-        settings: const ScannerSettings(volatilityFilterEnabled: false),
-        direction: ScanDirection.buy,
-      );
-      expect(
-        evaluation.filters.firstWhere((FilterCheck f) => f.key == 'volatility').passed,
-        isTrue,
-      );
     });
   });
 
@@ -526,7 +560,49 @@ void main() {
       expect(evaluation.reasons.single, contains('60 completed hourly candles'));
     });
 
-    test('a rising hourly series aligns the EMAs for a BUY', () {
+    test('the entry series stops at the first 1H bar of the next session', () {
+      final DateTime signalSession = DateTime(2026, 12, 11);
+      List<Candle> session(
+        DateTime day,
+        int hours, {
+        required double start,
+      }) =>
+          <Candle>[
+            for (int i = 0; i < hours; i++)
+              Candle(
+                timestamp: DateTime.utc(
+                    day.year, day.month, day.day, 3 + i),
+                open: start + i,
+                high: start + i + 0.5,
+                low: start + i - 0.5,
+                close: start + i + 0.2,
+                volume: 1000,
+              ),
+          ];
+      final List<Candle> hourly = <Candle>[
+        ...session(DateTime(2026, 12, 10), 3, start: 100),
+        ...session(signalSession, 3, start: 101),
+        ...session(DateTime(2026, 12, 14), 3, start: 102),
+        ...session(DateTime(2026, 12, 15), 3, start: 103),
+      ];
+      final List<Candle> series = HourlyConfirmation.entrySeries(
+        hourly,
+        signalSession,
+        now: DateTime(2026, 12, 20),
+      );
+      expect(series.length, 6 + 1);
+      expect(series.last.close, closeTo(102.2, 1e-9));
+      expect(
+        HourlyConfirmation.entrySeries(
+          hourly,
+          DateTime(2026, 12, 16),
+          now: DateTime(2026, 12, 20),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a rising hourly series scores the V6 20-point checks', () {
       final HourlyEvaluation evaluation = HourlyConfirmation.evaluate(
         candles: hourlySeries(),
         direction: ScanDirection.buy,
@@ -535,29 +611,29 @@ void main() {
       );
       expect(evaluation.emaAligned, isTrue);
       expect(evaluation.lastClose, isNotNull);
-      expect(evaluation.factors.length, 6);
+      expect(evaluation.factors.length, 8);
       expect(evaluation.score, inInclusiveRange(0, 20));
     });
 
-    test('meets() requires a usable series and the 15/20 score', () {
+    test('meets() requires a usable series and 8 of 20', () {
       final DateTime stamp = DateTime(2026, 12, 6, 14);
       HourlyEvaluation evaluation({required int score, DateTime? at}) =>
           HourlyEvaluation(
             score: score,
             factors: const <ScoreFactor>[],
-            emaAligned: score >= 15,
-            priceActionPassed: score >= 15,
+            emaAligned: score >= 8,
+            priceActionPassed: score >= 8,
             reasons: const <String>[],
             lastClose: 100,
             lastTimestamp: at,
           );
 
       expect(
-          evaluation(score: 14, at: stamp)
+          evaluation(score: 7, at: stamp)
               .meets(settings: settings, direction: ScanDirection.buy),
           isFalse);
       expect(
-          evaluation(score: 15, at: stamp)
+          evaluation(score: 8, at: stamp)
               .meets(settings: settings, direction: ScanDirection.buy),
           isTrue);
       // No completed candle means no confirmation, whatever the score says.
@@ -566,30 +642,15 @@ void main() {
               .meets(settings: settings, direction: ScanDirection.buy),
           isFalse);
       expect(
-          evaluation(score: 15, at: stamp).meets(
+          evaluation(score: 10, at: stamp).meets(
               settings: settings.copyWith(minHourlyScore: 16),
               direction: ScanDirection.buy),
           isFalse);
-    });
-
-    test('a 15/20 hourly bar confirms without the EMA and price-action blocks', () {
-      final HourlyEvaluation evaluation = HourlyEvaluation(
-        score: 15,
-        factors: const <ScoreFactor>[],
-        emaAligned: false,
-        priceActionPassed: false,
-        reasons: <String>[],
-        lastClose: 100,
-        lastTimestamp: DateTime(2026, 12, 6, 14),
-      );
-      expect(evaluation.meets(settings: settings, direction: ScanDirection.buy),
-          isTrue);
     });
   });
 
   group('setup quality base', () {
     test('the breakout bar does not count against the base ATR', () {
-      // 80 quiet sessions, then one wide breakout candle.
       final List<double> closes = <double>[
         for (int i = 0; i < 80; i++) 100 + i * 0.05,
         110,
@@ -616,8 +677,6 @@ void main() {
       expect(baseAtr, isNotNull);
       expect(atrWithSignal, greaterThan(baseAtr!));
       expect(evaluation.atrContraction, isNotNull);
-
-      // The ratio uses the quiet base, so the breakout bar does not inflate it.
       expect(
         evaluation.atrContraction!,
         lessThan(atrWithSignal! / baseAtr),

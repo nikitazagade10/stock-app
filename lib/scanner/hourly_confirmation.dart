@@ -19,10 +19,10 @@ class HourlyEvaluation {
   final int score;
   final List<ScoreFactor> factors;
 
-  /// EMA20/EMA50 alignment with a rising/falling EMA20 (5 bars).
+  /// EMA9 above EMA20 and price above EMA20 (mirrored for SELL).
   final bool emaAligned;
 
-  /// Breakout continuation or a successful retest.
+  /// Higher low or a candle in the trade direction.
   final bool priceActionPassed;
 
   /// Failed conditions, in readable form.
@@ -36,12 +36,7 @@ class HourlyEvaluation {
 
   bool get isUsable => lastClose != null && lastTimestamp != null;
 
-  /// The confirmation rule: a usable 1H series with at least the minimum score.
-  ///
-  /// EMA alignment and price action already earn points inside the 20-point
-  /// total, so they are reported as factors, not added as a second gate. A
-  /// separate gate on top of the score made a 15/20 requirement unreachable in
-  /// practice, because all checks had to be true on the same last hourly bar.
+  /// The V6 confirmation gate: a usable 1H series with at least 8 of 20 points.
   bool meets({
     required ScannerSettings settings,
     required ScanDirection direction,
@@ -59,12 +54,43 @@ class HourlyEvaluation {
 class HourlyConfirmation {
   const HourlyConfirmation._();
 
-  static const int emaPoints = 5;
+  static const int emaPoints = 3;
+  static const int pricePoints = 2;
   static const int rsiPoints = 3;
-  static const int adxPoints = 4;
+  static const int adxPoints = 2;
+  static const int diPoints = 2;
   static const int macdPoints = 3;
   static const int priceActionPoints = 3;
   static const int volumePoints = 2;
+
+  /// Hourly candles up to and including the first completed 1H bar of the
+  /// session after [signalSession].
+  ///
+  /// V6 runs the 1H check on the first completed 1H bar of the NEXT session.
+  /// No 1H bar from the signal day can be the entry. Returns an empty list
+  /// when that next-session bar does not exist yet.
+  static List<Candle> entrySeries(
+    List<Candle> hourly,
+    DateTime signalSession, {
+    DateTime? now,
+  }) {
+    final List<Candle> clean = cleanHourly(hourly, now: now);
+    int entryIndex = -1;
+    for (int i = 0; i < clean.length; i++) {
+      if (_istDate(clean[i].timestamp).isAfter(signalSession)) {
+        entryIndex = i;
+        break;
+      }
+    }
+    if (entryIndex < 0) return const <Candle>[];
+    return clean.sublist(0, entryIndex + 1);
+  }
+
+  /// Calendar day of [value] in India Standard Time.
+  static DateTime _istDate(DateTime value) {
+    final DateTime ist = value.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateTime(ist.year, ist.month, ist.day);
+  }
 
   /// Removes invalid, duplicate and still-forming hourly candles.
   ///
@@ -110,38 +136,47 @@ class HourlyConfirmation {
     final List<double> volumes =
         clean.map((Candle c) => c.volume).toList(growable: false);
     final int last = clean.length - 1;
-    final List<double?> ema20 = IndicatorCalculator.ema(closes, 20);
-    final List<double?> ema50 = IndicatorCalculator.ema(closes, 50);
-    final List<double?> rsiSeries = IndicatorCalculator.rsi(closes, settings.rsiPeriod);
+    final List<double?> emaFast = IndicatorCalculator.ema(closes, 9);
+    final List<double?> emaSlow = IndicatorCalculator.ema(closes, 20);
+    final List<double?> rsiSeries =
+        IndicatorCalculator.rsi(closes, settings.rsiPeriod);
     final MacdValues? macd = IndicatorCalculator.macd(closes);
-    final AdxValues? adx = IndicatorCalculator.adx(clean, ScannerSettings.adxPeriod);
+    final MacdValues? macdBefore = last >= 26 + 9
+        ? IndicatorCalculator.macd(closes.sublist(0, last))
+        : null;
+    final AdxValues? adx =
+        IndicatorCalculator.adx(clean, ScannerSettings.adxPeriod);
     final AdxValues? adxBefore = last - 5 > ScannerSettings.adxPeriod * 2
         ? IndicatorCalculator.adx(
             clean.sublist(0, last - 4), ScannerSettings.adxPeriod)
         : null;
 
-    final double close = closes[last];
-    final double? e20 = ema20[last];
-    final double? e50 = ema50[last];
-    final double? e20Before = last - 5 >= 0 ? ema20[last - 5] : null;
+    final Candle signal = clean[last];
+    final double close = signal.close;
+    final double? fast = emaFast[last];
+    final double? slow = emaSlow[last];
     final List<String> reasons = <String>[];
 
-    // ---- EMA alignment (5) ------------------------------------------------
-    bool emaAligned = false;
-    if (e20 != null && e50 != null && e20Before != null) {
-      emaAligned = isBuy
-          ? close > e20 && e20 > e50 && e20 > e20Before
-          : close < e20 && e20 < e50 && e20 < e20Before;
-    }
+    // ---- EMA stack (3) and price above the fast EMA (2) -------------------
+    final bool emaAligned = fast != null &&
+        slow != null &&
+        (isBuy ? fast > slow : fast < slow);
+    final bool priceOk = slow != null && (isBuy ? close > slow : close < slow);
     if (!emaAligned) {
       reasons.add(isBuy
-          ? '1H price is not above EMA20 above EMA50 with a rising EMA20.'
-          : '1H price is not below EMA20 below EMA50 with a falling EMA20.');
+          ? '1H EMA9 is not above EMA20.'
+          : '1H EMA9 is not below EMA20.');
+    }
+    if (!priceOk) {
+      reasons.add(isBuy
+          ? '1H price is not above EMA20.'
+          : '1H price is not below EMA20.');
     }
 
-    // ---- RSI (3) -----------------------------------------------------------
+    // ---- RSI (3) ----------------------------------------------------------
     final double? rsi = rsiSeries[last];
-    final double rsiLow = isBuy ? settings.hourlyRsiBuyMin : settings.hourlyRsiSellMin;
+    final double rsiLow =
+        isBuy ? settings.hourlyRsiBuyMin : settings.hourlyRsiSellMin;
     final double rsiHigh =
         isBuy ? settings.hourlyRsiBuyMax : settings.hourlyRsiSellMax;
     final bool rsiOk = rsi != null && rsi >= rsiLow && rsi <= rsiHigh;
@@ -150,53 +185,46 @@ class HourlyConfirmation {
           '${rsiLow.toStringAsFixed(0)}-${rsiHigh.toStringAsFixed(0)}.');
     }
 
-    // ---- ADX with direction (4) ------------------------------------------
+    // ---- ADX (2) and DI direction (2) ------------------------------------
     final bool adxRising =
         adx != null && adxBefore != null && adx.adx > adxBefore.adx;
+    final bool adxOk = adx != null && adx.adx >= settings.hourlyAdxThreshold;
+    if (!adxOk) {
+      reasons.add('1H ADX is below '
+          '${settings.hourlyAdxThreshold.toStringAsFixed(0)}.');
+    }
     final bool diOk = adx != null &&
         (isBuy ? adx.plusDi > adx.minusDi : adx.minusDi > adx.plusDi);
-    final bool adxOk =
-        adx != null && adx.adx >= settings.hourlyAdxThreshold && adxRising && diOk;
-    if (!adxOk) {
-      reasons.add('1H ADX is not above '
-          '${settings.hourlyAdxThreshold.toStringAsFixed(0)} and rising with '
-          'the correct DI direction.');
+    if (!diOk) {
+      reasons.add(isBuy
+          ? '1H -DI is not below +DI.'
+          : '1H +DI is not below -DI.');
     }
 
     // ---- MACD (3) ---------------------------------------------------------
-    final bool macdOk =
+    final bool macdAligned =
         macd != null && (isBuy ? macd.isBullish : macd.isBearish);
+    final bool macdImproving = macd != null &&
+        macdBefore != null &&
+        macd.histogram > macdBefore.histogram;
+    final bool macdOk = macdAligned || macdImproving;
     if (!macdOk) {
-      reasons.add('1H MACD is not aligned with the trade direction.');
+      reasons.add('1H MACD is not aligned and its histogram is not improving.');
     }
 
-    // ---- Price action (3) ------------------------------------------------
-    double? priorExtreme;
-    if (last - 20 >= 0) {
-      priorExtreme = isBuy
-          ? IndicatorCalculator.highestBetween(
-              clean.map((Candle c) => c.high).toList(growable: false),
-              last - 20,
-              last)
-          : IndicatorCalculator.lowestBetween(
-              clean.map((Candle c) => c.low).toList(growable: false),
-              last - 20,
-              last);
-    }
-    final Candle signal = clean[last];
-    final bool continuation = priorExtreme != null &&
-        (isBuy ? close > priorExtreme : close < priorExtreme);
-    final bool retest = e20 != null &&
-        (isBuy
-            ? signal.low <= e20 && close > e20
-            : signal.high >= e20 && close < e20);
-    final bool levelHold = dailyLevel != null && dailyLevel > 0 &&
-        (isBuy ? close >= dailyLevel : close <= dailyLevel);
-    final bool priceActionPassed = continuation || (retest && levelHold);
+    // ---- Price action: higher low or a candle in the trade direction (3) --
+    final double? previousLow = last >= 1 ? clean[last - 1].low : null;
+    final double? previousHigh = last >= 1 ? clean[last - 1].high : null;
+    final bool higherLow = isBuy
+        ? previousLow != null && signal.low > previousLow
+        : previousHigh != null && signal.high < previousHigh;
+    final bool directionalCandle =
+        isBuy ? signal.close > signal.open : signal.close < signal.open;
+    final bool priceActionPassed = higherLow || directionalCandle;
     if (!priceActionPassed) {
       reasons.add(isBuy
-          ? '1H price is neither continuing above its 20-bar high nor holding a retest above the daily breakout level.'
-          : '1H price is neither continuing below its 20-bar low nor holding a retest below the daily breakdown level.');
+          ? '1H bar is not bullish and has no higher low.'
+          : '1H bar is not bearish and has no lower high.');
     }
 
     // ---- Volume for the same time-of-day slot (2) ------------------------
@@ -226,8 +254,10 @@ class HourlyConfirmation {
 
     int score = 0;
     if (emaAligned) score += emaPoints;
+    if (priceOk) score += pricePoints;
     if (rsiOk) score += rsiPoints;
     if (adxOk) score += adxPoints;
+    if (diOk) score += diPoints;
     if (macdOk) score += macdPoints;
     if (priceActionPassed) score += priceActionPoints;
     if (volumeOk) score += volumePoints;
@@ -235,13 +265,21 @@ class HourlyConfirmation {
     final List<ScoreFactor> factors = <ScoreFactor>[
       ScoreFactor(
         key: 'hourly_ema',
-        label: '1H EMA alignment',
+        label: '1H EMA9 above EMA20',
         earned: emaAligned ? emaPoints : 0,
         max: emaPoints,
         passed: emaAligned,
-        note: 'Price ${close.toStringAsFixed(2)}, EMA20 '
-            '${e20?.toStringAsFixed(2) ?? 'n/a'}, EMA50 '
-            '${e50?.toStringAsFixed(2) ?? 'n/a'}.',
+        note: 'EMA9 ${fast?.toStringAsFixed(2) ?? 'n/a'}, EMA20 '
+            '${slow?.toStringAsFixed(2) ?? 'n/a'}.',
+      ),
+      ScoreFactor(
+        key: 'hourly_price',
+        label: '1H price above EMA20',
+        earned: priceOk ? pricePoints : 0,
+        max: pricePoints,
+        passed: priceOk,
+        note: 'Price ${close.toStringAsFixed(2)} vs EMA20 '
+            '${slow?.toStringAsFixed(2) ?? 'n/a'}.',
       ),
       ScoreFactor(
         key: 'hourly_rsi',
@@ -249,19 +287,29 @@ class HourlyConfirmation {
         earned: rsiOk ? rsiPoints : 0,
         max: rsiPoints,
         passed: rsiOk,
-        note: 'RSI ${rsi?.toStringAsFixed(1) ?? 'n/a'}.',
+        note: 'RSI ${rsi?.toStringAsFixed(1) ?? 'n/a'} '
+            '(needs ${rsiLow.toStringAsFixed(0)}-${rsiHigh.toStringAsFixed(0)}).',
       ),
       ScoreFactor(
         key: 'hourly_adx',
-        label: '1H ADX / DI',
+        label: '1H ADX at least ${settings.hourlyAdxThreshold.toStringAsFixed(0)}',
         earned: adxOk ? adxPoints : 0,
         max: adxPoints,
         passed: adxOk,
         note: adx == null
             ? 'ADX unavailable.'
             : 'ADX ${adx.adx.toStringAsFixed(1)} '
-                '(${adxRising ? 'rising' : 'not rising'}), +DI '
-                '${adx.plusDi.toStringAsFixed(1)}, -DI ${adx.minusDi.toStringAsFixed(1)}.',
+                '(${adxRising ? 'rising' : 'not rising'}).',
+      ),
+      ScoreFactor(
+        key: 'hourly_di',
+        label: '1H DI direction',
+        earned: diOk ? diPoints : 0,
+        max: diPoints,
+        passed: diOk,
+        note: adx == null
+            ? 'DI unavailable.'
+            : '+DI ${adx.plusDi.toStringAsFixed(1)}, -DI ${adx.minusDi.toStringAsFixed(1)}.',
       ),
       ScoreFactor(
         key: 'hourly_macd',
@@ -271,19 +319,20 @@ class HourlyConfirmation {
         passed: macdOk,
         note: macd == null
             ? 'MACD unavailable.'
-            : 'Histogram ${macd.histogram.toStringAsFixed(2)}.',
+            : 'Histogram ${macd.histogram.toStringAsFixed(2)} '
+                '(${macdImproving ? 'improving' : 'not improving'}).',
       ),
       ScoreFactor(
         key: 'hourly_price_action',
-        label: '1H price action',
+        label: '1H higher low or candle direction',
         earned: priceActionPassed ? priceActionPoints : 0,
         max: priceActionPoints,
         passed: priceActionPassed,
-        note: continuation
-            ? 'Continuation beyond the prior 20 hourly bars.'
-            : retest
-                ? 'Retest of the hourly EMA held.'
-                : 'No continuation or held retest.',
+        note: higherLow
+            ? 'Higher low than the previous 1H bar.'
+            : directionalCandle
+                ? (isBuy ? 'Bullish 1H candle.' : 'Bearish 1H candle.')
+                : 'Neither a higher low nor a directional candle.',
       ),
       ScoreFactor(
         key: 'hourly_volume',
@@ -300,7 +349,7 @@ class HourlyConfirmation {
     return HourlyEvaluation(
       score: score,
       factors: factors,
-      emaAligned: emaAligned,
+      emaAligned: emaAligned && priceOk,
       priceActionPassed: priceActionPassed,
       reasons: reasons,
       lastClose: close,

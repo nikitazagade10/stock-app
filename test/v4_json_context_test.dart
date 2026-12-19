@@ -63,7 +63,7 @@ void main() {
             accountEquity: 0,
           )
           .validate();
-      expect(errors.join(' '), contains('Strong-signal minimum score'));
+      expect(errors.join(' '), contains('Strong-candidate minimum score'));
       expect(errors.join(' '), contains('Watchlist score'));
       expect(errors.join(' '), contains('Risk per trade'));
       expect(errors.join(' '), contains('Maximum open positions'));
@@ -123,7 +123,7 @@ void main() {
       final ScanResult? decoded = ScanResult.fromJson(result.toJson());
       expect(decoded, isNotNull);
       expect(decoded!.status, ScanStatus.candidate);
-      expect(decoded.statusLabel, 'STRONG BUY');
+      expect(decoded.statusLabel, 'STRONG CANDIDATE');
       expect(decoded.buyScore, 86);
       expect(decoded.sellScore, 21);
       expect(decoded.filters.single.passed, isTrue);
@@ -153,13 +153,13 @@ void main() {
             evaluatedAt: DateTime(2026, 12, 11),
           );
       expect(withStatus(ScanStatus.watchlist, ScanDirection.buy).statusLabel,
-          'BUY WATCHLIST');
+          'WATCHLIST');
       expect(withStatus(ScanStatus.watchlist, ScanDirection.sell).statusLabel,
-          'SELL WATCHLIST');
+          'WATCHLIST');
       expect(withStatus(ScanStatus.candidate, ScanDirection.sell).statusLabel,
-          'STRONG SELL / EXIT');
+          'STRONG SELL');
       expect(withStatus(ScanStatus.nearMiss, ScanDirection.buy).statusLabel,
-          'NO TRADE');
+          'NOT A SIGNAL YET');
       expect(
           withStatus(ScanStatus.insufficientData, ScanDirection.buy).statusLabel,
           'INSUFFICIENT DATA');

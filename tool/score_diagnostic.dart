@@ -1,5 +1,5 @@
-// Daily score diagnostic: which V4 block or mandatory filter keeps scores
-// below the 80-point strong-signal floor.
+// Daily score diagnostic: which V5 block or mandatory filter keeps scores
+// below the 70-point candidate floor.
 //
 // Usage:
 //   dart run tool/score_diagnostic.dart [--symbols=120] [--bars=300]
@@ -17,7 +17,7 @@ import 'package:swing_scanner/models/scan_result.dart';
 import 'package:swing_scanner/models/scanner_settings.dart';
 import 'package:swing_scanner/scanner/indicator_calculator.dart';
 import 'package:swing_scanner/scanner/score_calculator.dart';
-import 'package:swing_scanner/scanner/v4_weights.dart';
+import 'package:swing_scanner/scanner/strategy_weights.dart';
 
 void main(List<String> args) {
   int symbols = 120;
@@ -37,11 +37,10 @@ void main(List<String> args) {
   final Map<String, List<int>> blockLoss = <String, List<int>>{};
   final List<int> scores = <int>[];
   final Map<String, int> qualityPasses = <String, int>{
-    'volatility contraction': 0,
-    'base-volume contraction': 0,
-    'close near the high': 0,
-    'entry within 3% of the level': 0,
-    'entry within 8% of EMA20': 0,
+    'breakout at or near the level': 0,
+    'strong close': 0,
+    'pullback near EMA20 or EMA50': 0,
+    'pullback reversal candle': 0,
   };
   int evaluated = 0;
   int passedAll = 0;
@@ -78,40 +77,35 @@ void main(List<String> args) {
       if (!chosen.passesFilters) continue;
       passedAll++;
       scores.add(chosen.score);
-      final double? contractionAtr = snapshot.atrContraction;
-      final double? contractionRange = snapshot.rangeCompression;
-      if ((contractionAtr != null && contractionAtr <= 0.85) ||
-          (contractionRange != null && contractionRange <= 0.75)) {
-        qualityPasses['volatility contraction'] =
-            qualityPasses['volatility contraction']! + 1;
-      }
-      if (snapshot.baseVolumeRatio != null &&
-          snapshot.baseVolumeRatio! <= 0.85) {
-        qualityPasses['base-volume contraction'] =
-            qualityPasses['base-volume contraction']! + 1;
-      }
       final bool isBuy = chosen.direction == ScanDirection.buy;
       final double? closeLocation = snapshot.closeLocationValue;
-      if (closeLocation != null && (isBuy ? closeLocation : 1 - closeLocation) >= 0.75) {
-        qualityPasses['close near the high'] = qualityPasses['close near the high']! + 1;
+      if (closeLocation != null &&
+          (isBuy ? closeLocation : 1 - closeLocation) >= 0.70) {
+        qualityPasses['strong close'] = qualityPasses['strong close']! + 1;
       }
       final double? prior = isBuy ? snapshot.priorHigh : snapshot.priorLow;
       if (prior != null) {
         final double extensionPct = isBuy
             ? (snapshot.close - prior) / prior * 100
             : (prior - snapshot.close) / prior * 100;
-        if (extensionPct >= 0 && extensionPct <= 3) {
-          qualityPasses['entry within 3% of the level'] =
-              qualityPasses['entry within 3% of the level']! + 1;
+        if (extensionPct >= -settings.breakoutTolerancePct) {
+          qualityPasses['breakout at or near the level'] =
+              qualityPasses['breakout at or near the level']! + 1;
         }
       }
-      final double? emaDistance = snapshot.distanceFromEmaShortPct;
-      if (emaDistance != null) {
-        final double emaExtension = isBuy ? emaDistance : -emaDistance;
-        if (emaExtension >= 0 && emaExtension <= 8) {
-          qualityPasses['entry within 8% of EMA20'] =
-              qualityPasses['entry within 8% of EMA20']! + 1;
-        }
+      final double? emaShortDistance = snapshot.distanceFromEmaShortPct;
+      final double? emaMediumDistance = snapshot.distanceFromEmaMediumPct;
+      final bool nearEma = (emaShortDistance != null &&
+              emaShortDistance.abs() <= settings.pullbackNearEmaShortPct) ||
+          (emaMediumDistance != null &&
+              emaMediumDistance.abs() <= settings.pullbackNearEmaMediumPct);
+      if (nearEma) {
+        qualityPasses['pullback near EMA20 or EMA50'] =
+            qualityPasses['pullback near EMA20 or EMA50']! + 1;
+      }
+      if (isBuy ? snapshot.bullishReversal : snapshot.bearishReversal) {
+        qualityPasses['pullback reversal candle'] =
+            qualityPasses['pullback reversal candle']! + 1;
       }
       for (final ScoreFactor factor in chosen.factors) {
         final int lost = factor.max - factor.earned;
@@ -123,7 +117,8 @@ void main(List<String> args) {
 
   scores.sort();
   final int strong = scores.where((int s) => s >= settings.minScoreStrong).length;
-  final int watch = scores.where((int s) => s >= settings.minScoreWatchlist && s < settings.minScoreStrong).length;
+  final int candidate = scores.where((int s) => s >= settings.minScoreCandidate && s < settings.minScoreStrong).length;
+  final int watch = scores.where((int s) => s >= settings.minScoreWatchlist && s < settings.minScoreCandidate).length;
   final int weak = scores.where((int s) => s >= settings.minScoreWeak && s < settings.minScoreWatchlist).length;
   final int rejected = scores.where((int s) => s < settings.minScoreWeak).length;
 
@@ -138,9 +133,10 @@ void main(List<String> args) {
   print('');
   print('Score bands (of filter-passing setups)');
   print('  80+     : $strong (${pct(strong, passedAll)})');
-  print('  70-79   : $watch (${pct(watch, passedAll)})');
-  print('  60-69   : $weak (${pct(weak, passedAll)})');
-  print('  below 60: $rejected (${pct(rejected, passedAll)})');
+  print('  70-79   : $candidate (${pct(candidate, passedAll)})');
+  print('  65-69   : $watch (${pct(watch, passedAll)})');
+  print('  50-64   : $weak (${pct(weak, passedAll)})');
+  print('  below 50: $rejected (${pct(rejected, passedAll)})');
   print('');
   print('Points lost per block, filter-passing setups (max points in brackets)');
   final List<String> keys = blockLoss.keys.toList()
@@ -176,19 +172,17 @@ double _mean(List<int> values) =>
 int _maxFor(String key) {
   switch (key) {
     case 'trend':
-      return V4Weights.trendMax;
+      return StrategyWeights.trendMax;
     case 'relative_strength':
-      return V4Weights.relativeStrengthMax;
-    case 'breakout':
-      return V4Weights.breakoutMax;
+      return StrategyWeights.relativeStrengthMax;
     case 'volume':
-      return V4Weights.volumeMax;
+      return StrategyWeights.volumeMax;
     case 'momentum':
-      return V4Weights.momentumMax;
+      return StrategyWeights.momentumMax;
     case 'setup_quality':
-      return V4Weights.qualityMax;
+      return StrategyWeights.setupQualityMax;
     case 'reward_risk':
-      return V4Weights.rewardRiskMax;
+      return StrategyWeights.rewardRiskMax;
   }
   return 0;
 }

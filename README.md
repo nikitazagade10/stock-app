@@ -15,13 +15,13 @@ lib/
   models/             Stock, Candle, ScanResult, ScannerSettings, sector members
   services/           FYERS auth, FYERS market data, data socket, secure stores
   repositories/       market data, universe ranking, 1H fetch, caching, scan orchestration
-  scanner/            indicators, V4 score, mandatory filters, 1H confirmation, context
+  scanner/            indicators, V5 score, mandatory filters, 1H confirmation, context
   risk/               position sizing and transaction costs
   backtest/           walk-forward strategies A/B/C and reporting
   screens/            Dashboard, Buy & Sell, Watch List, Settings, stock detail
   widgets/            stock card, score breakdown, status views, chart
   state/              AppState (ChangeNotifier) shared by the four tabs
-test/                 indicators, V4 scoring, filters, 1H, sizing, costs, backtest
+test/                 indicators, V5 scoring, filters, 1H, sizing, costs, backtest
 tool/backtest.dart    command-line backtest
 ```
 
@@ -127,7 +127,7 @@ Only documented FYERS v3 endpoints are used: `/api/v3/generate-authcode`,
 `Authorization: app_id:access_token`, are chunked (daily history ≤ 350 days, quotes ≤ 50 symbols,
 hourly ≤ 60 days per request) and retried with bounded backoff on 429/5xx only.
 
-## 3. V4 strategy
+## 3. V5 strategy
 
 The scanner implements one daily strategy with an optional 1-hour entry confirmation. It replaces
 the earlier "score only" label: **a high score never qualifies a trade by itself.**
@@ -138,7 +138,7 @@ daily candles → clean and validate → indicator snapshot
               → mandatory filters for the chosen side
               → 1H confirmation (completed hourly candles)
               → structure stop, targets, position size
-              → STRONG / WATCHLIST / NO TRADE
+              → STRONG CANDIDATE / CANDIDATE / WATCHLIST / NOT A SIGNAL YET
 ```
 
 ### Universe and data quality
@@ -158,13 +158,12 @@ daily candles → clean and validate → indicator snapshot
 
 | Block | Max | Rules |
 | --- | ---: | --- |
-| A. Trend strength | 20 | close above EMA20 3, above EMA50 3, above EMA200 3, EMA20 above EMA50 4, EMA50 above EMA200 3, EMA20 rising over 5 sessions 2, EMA50 rising over 5 sessions 2 |
-| B. Relative strength | 15 | 20-day outperformance vs Nifty: >3 pts 7, 1–3 pts 5, 0–1 pts 2; 60-day: >5 pts 8, 2–5 pts 6, 0–2 pts 3 |
-| C. Breakout quality | 15 | close above prior 20-session high 7, at least 0.1 ATR beyond it 3, close in the top 25% of the bar 3, entry within 0.5 ATR of the level 2 |
-| D. Volume and liquidity | 12 | volume ratio ≥2.0 8, ≥1.5 6, ≥1.2 3; sufficient 20-day traded value and volume 2; healthy expansion (1.2–3.0x, not a one-off spike) 2 |
-| E. Momentum | 12 | RSI inside the RSI filter band (50–80) 3, ADX at or above the ADX filter (20, rising not required) 3, +DI > -DI 3, MACD above signal with a positive histogram 3 |
-| F. Setup quality | 16 | base volatility contraction (ATR before the signal bar) 4, base-volume contraction 3, close near the high 3, entry ≤3% beyond the level 3, entry ≤8% above EMA20 3 |
-| G. Reward-to-risk | 10 | ≥3.0R 10, ≥2.5R 9, ≥2.2R 8, ≥2.0R 6 |
+| A. Trend strength | 25 | close above EMA20 4, above EMA50 5, above EMA200 4, EMA20 above EMA50 5, EMA50 rising over 5 sessions 3, EMA20 rising over 5 sessions 4 |
+| B. Relative strength | 15 | 20-day outperformance vs Nifty: >3 pts 7, >1 pt 5, >0 2; 60-day: >5 pts 8, >2 pts 6, >0 3 (highest band only) |
+| C. Setup quality | 20 | breakout: close above the prior 20-session high 8, within 3% of it 6, close in the upper 30% of the bar 6; pullback: above EMA50 6, within 1% of EMA20 or 1.5% of EMA50 6, bullish reversal candle near an EMA 8. Score both, use the higher |
+| D. Volume and liquidity | 10 | volume ratio ≥1.5 6, ≥1.2 4; sufficient 20-day traded value and volume 2; volume higher than the previous session 2 |
+| E. Momentum | 15 | RSI 50–70 4, ADX ≥18 3, +DI > -DI 3, MACD above signal or histogram improving 3, RSI higher than the previous session 2 |
+| F. Reward-to-risk | 15 | ≥3.0R 10, ≥2.5R 8, ≥2.0R 6; stop distance ≤5% 5, ≤7% 3, ≤10% 1 |
 
 The **SELL** score uses mirrored evidence and is never `100 − buyScore`: close below the EMAs,
 EMA20 below EMA50, falling averages, underperformance, a close below the prior 20-session low,
@@ -176,17 +175,21 @@ volume on the breakdown, RSI 32–48, -DI above +DI and MACD below signal.
 2. Liquidity (20-session average traded value and volume).
 3. BUY: close above EMA50 and EMA200. SELL: close below both.
 4. BUY: positive 20-day relative strength vs Nifty. SELL: negative.
-5. BUY: close above the prior 20-session high. SELL: close below the prior 20-session low.
-6. Volume at least 1.5x the 20-session average.
+5. Volume at least 1.2x the 20-session average, or a valid pullback setup with liquidity.
+6. 20-day average traded value at least ₹5 crore and average volume at least 1,00,000 shares.
 7. ATR between 1% and 8% of the close (a stock that is too quiet cannot reach the target;
    a stock that is too wild makes the stop a coin flip). Configurable in Settings.
-8. BUY: RSI 50–80. SELL: RSI 25–50.
-9. ADX at least 20.
+8. BUY: RSI 45–75. SELL: RSI 25–55.
+9. ADX at least 15.
 10. BUY: +DI above -DI. SELL: -DI above +DI.
-11. Reward-to-risk at least 2.0R on the planned entry and structure stop.
-12. Market regime: BUY is blocked in a strongly bearish Nifty regime, SELL in a strongly bullish
+11. Stop distance not more than 10% of the entry.
+12. Reward-to-risk at least 2.0R on the planned entry and structure stop.
+13. Market regime: BUY is blocked in a strongly bearish Nifty regime, SELL in a strongly bullish
     one. A strict option requires Nifty to be fully bullish for buys and fully bearish for sells.
-13. Optional sector filter (off by default; shown as context).
+14. Optional sector filter (off by default; shown as context).
+
+The prior 20-session high is **not** a mandatory filter in V5. Breakout and pullback setups
+are both allowed.
 
 Every failed filter is stored on the result and shown on the detail screen.
 
@@ -194,16 +197,18 @@ Every failed filter is stored on the result and shown on the detail screen.
 
 | Condition | Points |
 | --- | ---: |
-| Price above EMA20 and EMA50 with EMA20 rising (inverse for SELL) | 5 |
-| RSI 52–70 for BUY, 30–48 for SELL | 3 |
-| ADX ≥20 and rising with the correct DI direction | 4 |
-| MACD aligned with the trade direction | 3 |
-| Breakout continuation or a successful retest of the daily level | 3 |
-| Volume vs the same time-of-day slot over prior sessions | 2 |
+| EMA9 above EMA20 (inverse for SELL) | 3 |
+| Price above EMA20 (inverse for SELL) | 2 |
+| RSI 50–72 for BUY, 28–50 for SELL | 3 |
+| ADX ≥15 | 2 |
+| Correct DI direction | 2 |
+| MACD above signal, or histogram improving | 3 |
+| Higher low than the last 1H bar, or a bullish candle | 3 |
+| Volume ≥0.8x the same time-of-day slot over prior sessions | 2 |
 
 * Only **completed** 1H candles are used.
-* A strong signal needs **15/20** on the last completed 1H candle, plus the daily filters still
-  valid. The EMA and price-action checks earn points inside the 20; they are not a second gate.
+* A candidate needs **10/20** on the last completed 1H candle, plus the daily filters still
+  valid. The checks earn points inside the 20; they are not a second gate.
 * When the confirmed entry is used, the plan is repriced from that executable 1H close and the
   reward-to-risk ratio is checked again.
 * Hourly volume is compared with the same hour over previous sessions, never with a whole-day
@@ -216,9 +221,10 @@ Every failed filter is stored on the result and shown on the detail screen.
 | Daily score | Class |
 | --- | --- |
 | 80–100 | Strong candidate (needs all filters and 1H confirmation) |
-| 70–79 | Watchlist |
-| 60–69 | Weak candidate → shown as NO TRADE |
-| Below 60 | Reject |
+| 70–79 | Candidate (needs all filters and 1H confirmation) |
+| 65–69 | Watchlist |
+| 50–64 | Not a signal yet |
+| Below 50 | Reject |
 
 Statuses in the UI: **STRONG BUY**, **BUY WATCHLIST**, **STRONG SELL / EXIT**,
 **SELL WATCHLIST**, **NO TRADE**.
@@ -272,8 +278,8 @@ The backtester is mandatory before any performance claim. It supports three stra
 candles:
 
 * **A** — the previous daily score with legacy weights.
-* **B** — the V4 daily score with mandatory filters.
-* **C** — V4 daily score plus the 1H entry confirmation.
+* **B** — the V5 daily score with mandatory filters.
+* **C** — V5 daily score plus the 1H entry confirmation.
 
 ```bash
 dart run tool/backtest.dart --token=$FYERS_ACCESS_TOKEN --days=1500 --with-1h
@@ -318,7 +324,7 @@ flutter analyze
 flutter test
 ```
 
-Covered: EMA/RSI/ATR/ADX maths, V4 point totals, every BUY block, mirrored SELL blocks, mandatory
+Covered: EMA/RSI/ATR/ADX maths, V5 point totals, every BUY block, mirrored SELL blocks, mandatory
 filter failures, classification with and without 1H confirmation, structure stop and target
 rejection, reward-to-risk bands, position sizing, transaction costs, hourly candle cleaning and
 the 1H gate, candle cleaning and staleness, backtest entries at the next open, cost application

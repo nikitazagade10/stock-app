@@ -5,7 +5,7 @@ import 'package:swing_scanner/models/candle.dart';
 import 'package:swing_scanner/models/scan_result.dart';
 import 'package:swing_scanner/models/scanner_settings.dart';
 import 'package:swing_scanner/scanner/score_weights.dart';
-import 'package:swing_scanner/scanner/v4_weights.dart';
+import 'package:swing_scanner/scanner/strategy_weights.dart';
 
 import 'helpers/test_series.dart';
 
@@ -183,7 +183,7 @@ void main() {
     test('both weight profiles still total 100 points', () {
       expect(const ScoreWeights().totalMax, 100);
       expect(ScoreWeights.legacy.totalMax, 100);
-      expect(V4Weights.totalMax, 100);
+      expect(StrategyWeights.totalMax, 100);
     });
 
     test('replays bars in order and enters at the next open', () {
@@ -198,6 +198,7 @@ void main() {
         minScoreWatchlist: 0,
         minScoreWeak: 0,
         minRewardRisk: 0.1,
+        minAtrPct: 0,
         volumeMultiplier: 0.5,
         volumeStrongMultiplier: 0.5,
         marketFilterEnabled: false,
@@ -251,6 +252,7 @@ void main() {
         adxThreshold: 0,
         minScoreWatchlist: 0,
         minRewardRisk: 0.1,
+        minAtrPct: 0,
         volumeMultiplier: 0.5,
         marketFilterEnabled: false,
         marketRegimeFilterEnabled: false,

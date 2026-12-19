@@ -12,7 +12,7 @@ import 'score_calculator.dart';
 /// The scanner is pure: it never touches the network or storage, which makes
 /// the rules testable and keeps the UI free of scoring logic.
 ///
-/// V4 flow:
+/// V5 flow:
 /// 1. clean and validate the daily series, drop forming candles;
 /// 2. compute the indicator snapshot;
 /// 3. score BUY and SELL independently;
@@ -142,36 +142,47 @@ class StockScanner {
     // missing series, so the card stays "pending" and the warning says why.
     final bool hourlyDataEmpty = hourlyCandles != null && hourlyCandles.isEmpty;
     HourlyEvaluation? hourly;
+    bool hourlyAwaitingNextSession = false;
     if (hourlyRequired &&
         hourlyCandles != null &&
-        hourlyCandles.isNotEmpty &&
-        chosen.passesFilters &&
-        chosen.score >= settings.minScoreWeak) {
-      hourly = HourlyConfirmation.evaluate(
-        candles: hourlyCandles,
-        direction: chosen.direction,
-        settings: settings,
-        dailyLevel: chosen.setup?.structureLevel,
+        hourlyCandles.isNotEmpty) {
+      // V6: the entry is the close of the first completed 1H bar of the
+      // session after the signal day. No 1H bar of the signal day is used
+      // as the entry.
+      final List<Candle> entrySeries = HourlyConfirmation.entrySeries(
+        hourlyCandles,
+        lastSession,
         now: evaluatedAt,
       );
-      // A confirmed entry is the last completed 1H close, so the plan and the
-      // reward-to-risk ratio are recalculated from that executable price.
-      if (hourly.meets(settings: settings, direction: chosen.direction)) {
-        final ScoreEvaluation repriced = ScoreCalculator.evaluate(
-          snapshot: snapshot,
-          settings: settings,
+      if (entrySeries.isEmpty) {
+        hourlyAwaitingNextSession =
+            chosen.passesFilters && chosen.score >= settings.minScoreWeak;
+      } else if (chosen.passesFilters &&
+          chosen.score >= settings.minScoreWeak) {
+        hourly = HourlyConfirmation.evaluate(
+          candles: entrySeries,
           direction: chosen.direction,
-          entryOverride: hourly.lastClose,
-          sectorStrength: sectorStrength,
+          settings: settings,
+          dailyLevel: chosen.setup?.structureLevel,
+          now: evaluatedAt,
         );
-        chosen = repriced;
+        // A confirmed entry is the close of that 1H bar, so the plan and the
+        // reward-to-risk ratio are recalculated from that executable price.
+        if (hourly.meets(settings: settings, direction: chosen.direction)) {
+          chosen = ScoreCalculator.evaluate(
+            snapshot: snapshot,
+            settings: settings,
+            direction: chosen.direction,
+            entryOverride: hourly.lastClose,
+            sectorStrength: sectorStrength,
+          );
+        }
       }
     }
     final bool hourlyConfirmed =
         !hourlyRequired || (hourly?.meets(settings: settings, direction: chosen.direction) ?? false);
 
     // ---- Classification ---------------------------------------------------
-    final bool strongScore = chosen.score >= settings.minScoreStrong;
     final ScanStatus status = classify(
       chosen: chosen,
       settings: settings,
@@ -181,15 +192,19 @@ class StockScanner {
     );
 
     final List<String> warnings = <String>[...chosen.failedFilterDetails];
-    if (chosen.passesFilters && !strongScore) {
+    if (chosen.passesFilters && chosen.score < settings.minScoreCandidate) {
       warnings.add(
-          'Daily score ${chosen.score} is below the ${settings.minScoreStrong} strong-signal floor.');
+          'Daily score ${chosen.score} is below the ${settings.minScoreCandidate} candidate floor.');
     }
     if (hourlyRequired) {
       if (hourly == null) {
         if (!chosen.passesFilters) {
           warnings.add(
               '1H confirmation is skipped because a daily filter failed.');
+        } else if (hourlyAwaitingNextSession) {
+          warnings.add(
+              'Waiting for the first completed 1H bar of the session after the '
+              'signal day; the 1H check runs then and its close becomes the entry.');
         } else {
           warnings.add(hourlyDataEmpty
               ? 'FYERS returned no hourly candles for this symbol, so the 1H entry could not be checked.'
@@ -280,6 +295,7 @@ class StockScanner {
       sector: sector,
       sectorStrength: sectorStrength,
       dataTimestamp: clean.last.timestamp,
+      setupType: chosen.setupType,
     );
   }
 
@@ -296,12 +312,12 @@ class StockScanner {
     required bool hourlyConfirmed,
   }) {
     if (!chosen.passesFilters) return ScanStatus.nearMiss;
-    final bool strongScore = chosen.score >= settings.minScoreStrong;
-    if (strongScore && (!hourlyRequired || hourlyConfirmed)) {
+    final bool candidateScore = chosen.score >= settings.minScoreCandidate;
+    if (candidateScore && (!hourlyRequired || hourlyConfirmed)) {
       return ScanStatus.candidate;
     }
     if (chosen.score >= settings.minScoreWatchlist ||
-        (hourlyRequired && !hourlyAvailable && strongScore)) {
+        (hourlyRequired && !hourlyAvailable && candidateScore)) {
       return ScanStatus.watchlist;
     }
     return ScanStatus.nearMiss;
